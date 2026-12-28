@@ -28,6 +28,10 @@ const DIST = path.join(ROOT, 'dist');
 const PORT = Number(process.env.PORT || 8787);
 const TMDB_KEY = process.env.TMDB_KEY || '4e44d9029b1270a757cddc766a1bcb63';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+// On Render (512 MB) the browser path is slower and only one browser fits: wait longer for
+// vidrock and skip the VidCore filler unless it is explicitly enabled.
+const ON_RENDER = process.env.RENDER === 'true' || process.env.RENDER === '1';
+if (ON_RENDER && process.env.VIDCORE === undefined) process.env.VIDCORE = '0';
 
 const TTL = {
   tmdb: 10 * 60_000,
@@ -233,7 +237,8 @@ function beginResolve(ctx) {
   const jobs = providers.map(async (p) => {
     const t0 = Date.now();
     try {
-      const r = await Promise.race([p.resolve(ctx), sleep(4000).then(() => { throw new Error('timeout'); })]);
+      const budget = Number(process.env.PROVIDER_BUDGET_MS || (ON_RENDER ? 16000 : 4000));
+      const r = await Promise.race([p.resolve(ctx), sleep(budget).then(() => { throw new Error('timeout'); })]);
       const enriched = await withTimeout(enrich(r.streams, ctx), 1400, r.streams);
       state.streams.push(...enriched);
       if (r.captions && r.captions.length) state.captionLists.push({ source: p.id, items: r.captions });
@@ -342,7 +347,7 @@ async function gapFill(ctx, key) {
   }
 }
 
-async function resolveEverything(ctx, { budgetMs = 2200, force = false } = {}) {
+async function resolveEverything(ctx, { budgetMs = Number(process.env.RESOLVE_BUDGET_MS || (ON_RENDER ? 15000 : 2200)), force = false } = {}) {
   const key = resolveKey(ctx);
   const hit = force ? undefined : get(key);
   if (hit) return { ...hit, cached: true };
@@ -375,7 +380,7 @@ async function resolveEverything(ctx, { budgetMs = 2200, force = false } = {}) {
   if (wantsHd && !unknownQuality) {
     // No 1080p anywhere: wait for the HD source once (it mints through a real browser,
     // ~10-18 s) so the very first answer already carries the 1080p stream.
-    const hd = await withTimeout(gapFillNow(ctx, key), 22000, null);
+    const hd = await withTimeout(gapFillNow(ctx, key), Number(process.env.GAPFILL_WAIT_MS || 22000), null);
     if (hd) final = hd;
   } else if (wantsHd) {
     // a manifest did not answer in time, so we cannot tell — fill in the background
