@@ -6,7 +6,7 @@ services:
     autoDeploy: true
     region: singapore
     rootDir: server
-    buildCommand: npm install
+    buildCommand: npm install && npx playwright-core install chromium
     startCommand: node server.mjs
     healthCheckPath: /api/health
     envVars:

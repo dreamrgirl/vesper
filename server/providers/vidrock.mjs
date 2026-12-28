@@ -42,6 +42,41 @@ export async function captions({ type, tmdbId, season = 1, episode = 1 }) {
   }
 }
 
+// Cloudflare challenges datacenter IPs on the JSON API. A headless Chromium solves the
+// challenge once and then fetches the JSON from inside the page.
+let browserPromise = null;
+async function browserFetch(path) {
+  try {
+    const { chromium } = await import('playwright-core');
+    if (!browserPromise) {
+      browserPromise = chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] }).catch(() => null);
+    }
+    const b = await browserPromise;
+    if (!b) return null;
+    const ctx = await b.newContext({ userAgent: UA });
+    const page = await ctx.newPage();
+    try {
+      await page.goto('https://vidrock.net/', { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+      for (let i = 0; i < 12; i++) {
+        const title = await page.title().catch(() => '');
+        if (!/just a moment/i.test(title)) break;
+        await page.waitForTimeout(700);
+      }
+      const txt = await page.evaluate(async (p) => {
+        try {
+          const r = await fetch(p, { headers: { Accept: 'application/json' } });
+          return r.ok ? await r.text() : '';
+        } catch { return ''; }
+      }, path);
+      return txt && txt.startsWith('{') ? JSON.parse(txt) : null;
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  } catch {
+    return null;
+  }
+}
+
 export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
   const path = type === 'tv' ? `/api/tv/${tmdbId}/${season}/${episode}` : `/api/movie/${tmdbId}`;
   const referer = type === 'tv'
@@ -67,15 +102,9 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
   if (apiRes.ok) {
     data = await apiRes.json();
   } else {
-    // datacenter IPs (Render, Fly…) get a bare 403 from their edge; go through a reader proxy
-    const via = await fetch('https://r.jina.ai/https://vidrock.net' + path, {
-      headers: { 'User-Agent': UA, Accept: 'text/plain' },
-      signal: AbortSignal.timeout(9000),
-    }).catch(() => null);
-    const text = via && via.ok ? await via.text() : '';
-    const i = text.indexOf('{');
-    if (i >= 0) { try { data = JSON.parse(text.slice(i)); } catch { data = null; } }
-    if (!data) throw new Error('vidrock api ' + apiRes.status + ' hdr=' + JSON.stringify(Object.fromEntries([...apiRes.headers].filter(([k]) => /cf|server|mitigat|ray/i.test(k)))));
+    // datacenter IPs (Render, Fly…) get a Cloudflare challenge; a real browser solves it
+    data = await browserFetch(path);
+    if (!data) throw new Error('vidrock api ' + apiRes.status);
   }
 
   const streams = [];
