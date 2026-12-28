@@ -57,6 +57,9 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
       'Sec-Fetch-Site': 'same-origin',
       'Sec-Fetch-Mode': 'cors',
       'Sec-Fetch-Dest': 'empty',
+      'sec-ch-ua': '"Chromium";v="131", "Not_A Brand";v="24"',
+      'sec-ch-ua-mobile': '?0',
+      'sec-ch-ua-platform': '"Windows"',
     },
     signal: AbortSignal.timeout(6000),
   });
