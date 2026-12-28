@@ -60,11 +60,20 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
     },
     signal: AbortSignal.timeout(6000),
   });
-  if (!apiRes.ok) {
-    const body = await apiRes.text().catch(() => '');
-    throw new Error('vidrock api ' + apiRes.status + ' ' + (apiRes.headers.get('server') || '') + ' ' + body.replace(/\s+/g, ' ').slice(0, 120));
+  let data = null;
+  if (apiRes.ok) {
+    data = await apiRes.json();
+  } else {
+    // datacenter IPs (Render, Fly…) get a bare 403 from their edge; go through a reader proxy
+    const via = await fetch('https://r.jina.ai/https://vidrock.net' + path, {
+      headers: { 'User-Agent': UA, Accept: 'text/plain' },
+      signal: AbortSignal.timeout(9000),
+    }).catch(() => null);
+    const text = via && via.ok ? await via.text() : '';
+    const i = text.indexOf('{');
+    if (i >= 0) { try { data = JSON.parse(text.slice(i)); } catch { data = null; } }
+    if (!data) throw new Error('vidrock api ' + apiRes.status + ' hdr=' + JSON.stringify(Object.fromEntries([...apiRes.headers].filter(([k]) => /cf|server|mitigat|ray/i.test(k)))));
   }
-  const data = await apiRes.json();
 
   const streams = [];
   for (const [server, v] of Object.entries(data || {})) {
