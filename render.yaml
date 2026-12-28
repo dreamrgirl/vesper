@@ -3,6 +3,7 @@ services:
     name: vesper-api
     runtime: node
     plan: free
+    autoDeploy: true
     region: singapore
     rootDir: server
     buildCommand: npm install
