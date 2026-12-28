@@ -48,7 +48,16 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
     ? `https://vidrock.net/tv/${tmdbId}/${season}/${episode}`
     : `https://vidrock.net/movie/${tmdbId}`;
   const apiRes = await fetch('https://vidrock.net' + path, {
-    headers: { 'User-Agent': UA, Referer: referer, Accept: 'application/json' },
+    headers: {
+      'User-Agent': UA,
+      Referer: referer,
+      Origin: 'https://vidrock.net',
+      Accept: 'application/json, text/plain, */*',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'Sec-Fetch-Site': 'same-origin',
+      'Sec-Fetch-Mode': 'cors',
+      'Sec-Fetch-Dest': 'empty',
+    },
     signal: AbortSignal.timeout(6000),
   });
   if (!apiRes.ok) throw new Error('vidrock api ' + apiRes.status);
