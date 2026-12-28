@@ -284,10 +284,13 @@ async function fillSubs(ctx, key) {
 const filling = new Set();
 
 /** Add the HD source and return the merged payload (used by the blocking path). */
-async function gapFillNow(ctx, key) {
-  if (filling.has(key)) return null;
-  filling.add(key);
-  try {
+const fillingNow = new Map();
+function gapFillNow(ctx, key) {
+  if (fillingNow.has(key)) return fillingNow.get(key);
+  const p = (async () => {
+    if (filling.has(key)) return null;
+    filling.add(key);
+    try {
     if (!(await vidcore.available())) return null;
     const r = await vidcore.resolve(ctx);
     if (!r.streams.length) return null;
@@ -298,12 +301,16 @@ async function gapFillNow(ctx, key) {
     set(key, payload, 120_000);
     if (process.env.DEBUG) console.log('[gapfill-now]', key, '->', merged.map((s) => s.providerName + '/' + (s.height || '-')).join(' '));
     return payload;
-  } catch (e) {
-    if (process.env.DEBUG) console.log('[gapfill-now] failed', e.message);
-    return null;
-  } finally {
-    filling.delete(key);
-  }
+    } catch (e) {
+      if (process.env.DEBUG) console.log('[gapfill-now] failed', e.message);
+      return null;
+    } finally {
+      filling.delete(key);
+    }
+  })();
+  fillingNow.set(key, p);
+  p.finally(() => fillingNow.delete(key)).catch(() => {});
+  return p;
 }
 
 /** Background: add a 1080p stream from the slow HD provider and re-cache the answer. */
