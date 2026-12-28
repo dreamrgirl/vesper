@@ -381,6 +381,26 @@ async function resolveEverything(ctx, { budgetMs = 2200, force = false } = {}) {
 async function api(req, res, url) {
   const p = url.pathname;
 
+  if (p === '/api/debug/browser') {
+    try {
+      const { chromium } = await import('playwright-core');
+      const b = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+      const ctx = await b.newContext({ userAgent: UA });
+      const page = await ctx.newPage();
+      await page.goto('https://vidrock.net/movie/550', { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+      await page.waitForTimeout(4000);
+      const title = await page.title().catch(() => '');
+      const txt = await page.evaluate(async () => {
+        try { const r = await fetch('/api/movie/550', { headers: { Accept: 'application/json' } }); return r.status + ' ' + (await r.text()).slice(0, 60); }
+        catch (e) { return 'ERR ' + e.message; }
+      }).catch((e) => 'EVAL ' + e.message);
+      await b.close();
+      return json(res, 200, { ok: true, title, txt });
+    } catch (e) {
+      return json(res, 200, { ok: false, err: String(e).slice(0, 400) });
+    }
+  }
+
   if (p === '/api/health') {
     return json(res, 200, { ok: true, providers: providers.map((x) => ({ id: x.id, name: x.name })), gapFiller: { id: vidcore.id, name: vidcore.name, available: await vidcore.available() }, cache: cacheStats(), prefetch: prefetch.stats(), temporarySubtitles: subs.stats(), uptime: Math.round(process.uptime()) });
   }
