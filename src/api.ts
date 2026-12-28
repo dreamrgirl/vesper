@@ -47,7 +47,7 @@ async function json(path: string, params: Params, signal: AbortSignal) {
   const url = new URL(apiBase + '/api/' + path)
   for (const [key,value] of Object.entries(params)) if (value !== undefined && value !== '') url.searchParams.set(key,String(value))
   const response = await fetch(url, {
-    signal: AbortSignal.any([signal,AbortSignal.timeout(15000)]),
+    signal: AbortSignal.any([signal,AbortSignal.timeout(30000)]),
     cache: 'no-store', credentials: 'omit', headers: { Accept: 'application/json' },
   })
   if (!response.ok) throw Error('Request failed (' + response.status + ')')
