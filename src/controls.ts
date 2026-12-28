@@ -1,0 +1,163 @@
+import { captionLabel, type Caption } from './api.ts'
+import type { StreamingSession } from './streaming.ts'
+import { type Title, type Episode, epCode, nextEpisode } from './catalog.ts'
+import { type Icon, icon } from './icons.ts'
+import { esc } from './utils.ts'
+import { episodeRows, seasonPicker } from './views.ts'
+
+export type Menu = 'audio' | 'quality' | 'episodes' | 'captions' | 'speed' | 'keys'
+export const speeds = [.5, .75, 1, 1.25, 1.5, 1.75, 2]
+export const sizes = ['Small','Medium','Large'] as const
+
+function control(action: string, name: Icon, label: string, menu = false, hidden = false) {
+  return `<button class="control" data-do="${action}" aria-label="${label}" data-tip="${label}"${hidden ? ' hidden' : ''}
+    ${menu ? 'aria-expanded="false" aria-controls="options"' : ''}>${icon(name)}</button>`
+}
+
+export function playerTitle(t: Title, ep?: Episode) {
+  return `<strong>${esc(t.title)}</strong>${ep ? '<span>' + epCode(ep) + '  ' + esc(ep.title) + '</span>' : ''}`
+}
+
+export function controls(t: Title, ep: Episode | undefined, pip: boolean, fullscreen: boolean) {
+  const next = nextEpisode(t, ep)
+  const heading = playerTitle(t,ep)
+  return `<div class="picture">
+    <video playsinline preload="auto" disableRemotePlayback aria-label="${esc(t.title)}"></video>
+  </div>
+  <div class="caption-layer"><div class="captions" dir="auto"></div></div>
+  <div class="buffering" role="status" hidden><span class="sr-only">Loading video</span></div>
+  <div class="feedback" aria-hidden="true" hidden></div>
+  <div class="error" role="alert" hidden>
+    ${icon('video')}<h2>Can’t play this video</h2><p></p>
+    ${t.local ? '<button class="action primary" data-do="open">' + icon('folder') + 'Open another file</button>'
+      : '<div class="cta"><button class="action primary" data-do="retry">Retry</button><button class="action secondary" data-do="servers" hidden>Choose server</button></div>'}
+  </div>
+  <div class="player-top chrome">
+    ${control('back','back','Back to browse')}
+    <div class="mobile-title">${heading}</div>
+    <div class="top-tools">
+      ${control('open','folder','Open video (Ctrl+O)')}
+      ${control('keys','keyboard','Keyboard shortcuts (?)', true)}
+    </div>
+  </div>
+  <div class="end-screen" hidden>
+    <p>${next ? 'Up next' : 'Finished'}</p>
+    <h2>${next ? epCode(next) + '  ' + esc(next.title) : esc(t.title)}</h2>
+    <div class="cta">
+      ${ep ? '<button data-do="next" class="action primary"' + (next ? '' : ' hidden') + '>' + icon('next') + 'Next episode</button>' : ''}
+      <button data-do="replay" class="action ${next ? 'secondary' : 'primary'}">${icon('replay')}Replay</button>
+    </div>
+  </div>
+  <div class="player-bottom chrome">
+    <div class="timing">
+      <div class="timeline">
+        <div class="track"><div class="loaded"></div><div class="played"></div></div>
+        <input type="range" min="0" max="1" value="0" step="0.01" aria-label="Seek" disabled>
+        <div class="seek-card" hidden><div></div><span>0:00</span></div>
+      </div>
+      <button data-do="time" class="remaining" aria-label="Show elapsed time">0:00</button>
+    </div>
+    <div class="control-row">
+      <div class="transport">
+        ${control('toggle','play','Play (Space)')}
+        ${control('rewind','rewind','Back 10 seconds (←)')}
+        ${control('forward','forward','Forward 10 seconds (→)')}
+      </div>
+      <div class="volume">
+        ${control('mute','speaker','Mute (M)')}
+        <div class="volume-slider"><input type="range" min="0" max="1" step=".01" aria-label="Volume"></div>
+      </div>
+      <div class="now-playing">${heading}</div>
+      <div class="options-row">
+        ${ep ? control('next','next','Next episode (N)',false,!next) : ''}
+        ${ep ? control('episodes','episodes','Episodes (E)',true) : ''}
+        ${t.local ? '' : control('audio','audio','Audio &amp; servers (A)',true)}
+        ${control('captions','captions','Subtitles (C)',true)}
+        ${t.local ? '' : control('quality','quality','Video quality (Q)',true)}
+        ${control('speed','speed','Playback speed',true)}
+        ${pip ? control('pip','pip','Picture in picture (P)') : ''}
+        ${fullscreen ? control('full','expand','Full screen (F)') : ''}
+      </div>
+    </div>
+  </div>
+  <section id="options" aria-label="Player options" hidden></section>
+  <div class="notice" role="status" hidden></div>
+  <input type="file" accept=".vtt,.srt,text/vtt,application/x-subrip" hidden id="sub-file">`
+}
+
+function option(name: string, action: string, selected: boolean) {
+  return `<button data-do="${action}" aria-pressed="${selected}"><span>${esc(name)}</span>${selected ? icon('check') : ''}</button>`
+}
+
+export interface CaptionOptions {
+  local?: string
+  tracks: Caption[]
+  selected?: string
+  on: boolean
+  size: number
+  delay: number
+  downloading?: string
+  loading: boolean
+}
+export function captionMenu({local,tracks,selected,on,size,delay,downloading,loading}: CaptionOptions) {
+  return `<h3>Subtitles</h3>
+    <div class="choice">
+      ${option('Off', 'cc-off', !on)}
+      ${local ? option(local,'cc-local',on && selected === 'local') : ''}
+      ${tracks.map((c,i) => option(captionLabel(c) + (downloading === c.url ? ' …' : ''),'track-' + i,on && c.url === selected)).join('')}
+      ${!tracks.length && !local ? '<p class="option-status" role="status">' + (loading ? 'Looking for subtitles…' : 'No subtitles available') + '</p>' : ''}
+      <button data-do="sub-file">Open SRT or VTT${icon('folder')}</button>
+    </div>
+    <div class="customize">
+      <h4>Text size</h4>
+      <div class="size-buttons">${sizes.map((sizeName,i) => option(sizeName, 'size-' + i, i === size)).join('')}</div>
+      <div class="offset">
+        <h4>Timing</h4>
+        <button data-do="earlier" aria-label="Show subtitles 0.25 seconds earlier">−</button>
+        <button data-do="sync" aria-label="Reset subtitle timing" title="Reset timing">${delay > 0 ? '+' : ''}${delay.toFixed(2)}s</button>
+        <button data-do="later" aria-label="Show subtitles 0.25 seconds later">+</button>
+      </div>
+    </div>`
+}
+
+export function audioMenu(session: StreamingSession) {
+  const buttons = session.streams.map((s,i) => {
+    const source = [s.providerName, s.server !== s.providerName ? s.server : '', s.height ? s.height + 'p' : ''].filter(Boolean)
+    const label = s.language + (s.original === true ? ' · Original' : s.original === false ? ' · Dub' : '')
+    return `<button data-do="source-${i}" aria-pressed="${session.index === i}">
+      <span>${esc(label)}<small>${esc(source.join(' · '))}</small></span>${i === session.index ? icon('check') : ''}
+    </button>`
+  }).join('')
+  return '<h3>Audio &amp; servers</h3><div class="choice">' + (buttons || '<p class="option-status">Looking for servers…</p>') + '</div>'
+}
+
+export function qualityMenu(session: StreamingSession) {
+  const fixed = session.qualities
+  const active = session.height
+  const buttons = fixed.map(q =>
+    option(q.height + 'p' + (q.language ? ' · ' + q.language : ''),'quality-' + q.height,q.height === active)).join('')
+  return '<h3>Video quality</h3><div class="choice">' +
+    option('Auto','quality-auto',!active) + buttons + '</div>'
+}
+
+export function speedMenu(value: number) {
+  return '<h3>Playback speed</h3><div class="choice">' + speeds.map(speed =>
+    option(speed === 1 ? '1×  Normal' : speed + '×','rate-' + speed,speed === value)).join('') + '</div>'
+}
+
+export function episodeMenu(t: Title, ep: Episode, season: number, auto: boolean) {
+  return `<div class="list-heading"><h3>${esc(t.title)}</h3>${seasonPicker(t,season)}</div>
+    <div class="ep-rows">${episodeRows(t,season,ep)}</div>
+    <button data-do="auto" class="autoplay" role="switch" aria-checked="${auto}">Autoplay next episode<span></span></button>`
+}
+
+export function shortcutMenu(online: boolean) {
+  const keys = [
+    ['Play or pause', 'Space'], ['Skip 10 seconds', '← / →'], ['Volume', '↑ / ↓'],
+    ['Mute', 'M'], ['Subtitles', 'C'], ['Full screen', 'F'], ['Episodes', 'E'],
+    ...(online ? [['Audio & servers','A'],['Video quality','Q']] : []),
+    ['Next episode', 'N'], ['Open file', 'Ctrl O'], ['Go back', 'Esc'],
+  ]
+  return '<h3>Keyboard shortcuts</h3>' + keys.map(([label,key]) =>
+    '<div class="key-row">' + label + '<kbd>' + key + '</kbd></div>').join('')
+}

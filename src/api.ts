@@ -1,0 +1,251 @@
+import type { Episode, MediaType, RemoteTitle, Season } from './catalog.ts'
+import { read, save } from './utils.ts'
+
+type Json = Record<string,unknown>
+const object = (v: unknown): Json => v && typeof v === 'object' ? v as Json : {}
+const array = (v: unknown): unknown[] => Array.isArray(v) ? v : []
+const string = (v: unknown) => typeof v === 'string' ? v.trim() : ''
+const positive = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : undefined
+const defaultBase = 'http://localhost:8787'
+
+export function normalizeBase(value: string) {
+  const url = new URL(value.trim())
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash)
+    throw Error('Use an HTTP or HTTPS URL without credentials or query parameters.')
+  return url.href.replace(/\/+$/,'')
+}
+
+function configuredBase() {
+  const env = import.meta.env?.VITE_API_BASE_URL
+  for (const value of [read('apiBase',''), env]) {
+    if (value) try { return normalizeBase(value) } catch { /* Try the next default. */ }
+  }
+  return defaultBase
+}
+export const apiBase = configuredBase()
+
+export function setBase(value: string) {
+  const base = value.trim() ? normalizeBase(value) : ''
+  save('apiBase', base)
+  if (read<string | null>('apiBase',null) !== base) throw Error('This browser blocked local settings.')
+}
+
+// A file:// build and the embedded WebView have different origins from the API.
+// Retain the backend's path, query string and any signed parameters verbatim.
+export function mediaUrl(value: unknown) {
+  const path = string(value)
+  if (!path || /^[\\/]{2}/.test(path) || path.includes('\\')) return ''
+  try {
+    const url = new URL(path.replace(/^\//,''),apiBase + '/')
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return ''
+    return url.href
+  } catch { return '' }
+}
+
+type Params = Record<string,string | number | undefined>
+async function json(path: string, params: Params, signal: AbortSignal) {
+  const url = new URL(apiBase + '/api/' + path)
+  for (const [key,value] of Object.entries(params)) if (value !== undefined && value !== '') url.searchParams.set(key,String(value))
+  const response = await fetch(url, {
+    signal: AbortSignal.any([signal,AbortSignal.timeout(15000)]),
+    cache: 'no-store', credentials: 'omit', headers: { Accept: 'application/json' },
+  })
+  if (!response.ok) throw Error('Request failed (' + response.status + ')')
+  const data = object(await response.json())
+  if (data.error) throw Error('The service could not complete this request.')
+  return data
+}
+
+export function parseTitle(value: unknown): RemoteTitle | undefined {
+  const o = object(value)
+  const id = positive(o.id)
+  const title = string(o.title)
+  if (!id || !title || (o.type !== 'tv' && o.type !== 'movie')) return
+  const genres = array(o.genres).map(g => string(g) || string(object(g).name)).filter(Boolean)
+  const seasons: Season[] = array(o.seasons).flatMap(raw => {
+    const s = object(raw)
+    const n = s.n === 0 ? 0 : positive(s.n)
+    if (n === undefined) return []
+    return [{n, name:string(s.name) || 'Season ' + n, episodes:positive(s.episodes) ?? 0}]
+  })
+  return {
+    type: o.type, id, title, year: string(o.year) || positive(o.year)?.toString(),
+    genre: genres.slice(0,2).join(' · '), runtime: positive(o.runtime),
+    rating: Number(o.rating) > 0 && Number(o.rating) <= 10 ? Number(o.rating) : undefined,
+    poster: string(o.poster), backdrop: string(o.backdrop), summary: string(o.overview),
+    original_language: string(o.original_language) || undefined, seasons: seasons.length ? seasons : undefined,
+  }
+}
+function titles(list: unknown) {
+  if (!Array.isArray(list)) throw Error('Invalid catalogue response.')
+  return list.map(parseTitle).filter((t): t is RemoteTitle => !!t)
+}
+
+export interface Shelf {title: string, items: RemoteTitle[]}
+export async function home(signal: AbortSignal) {
+  const data = await json('home',{},signal)
+  const rows: Shelf[] = array(data.rows).flatMap(value => {
+    const row = object(value)
+    const items = titles(row.items)
+    return items.length ? [{ title: string(row.title) || 'Browse', items }] : []
+  })
+  const hero = parseTitle(data.hero) ?? rows[0]?.items[0]
+  if (!hero) throw Error('No titles available.')
+  return {hero,rows}
+}
+export async function browse(type: MediaType, page: number, signal: AbortSignal) {
+  const data = await json('browse',{type,page},signal)
+  return {items: titles(data.items).filter(t => t.type === type), page, pages: positive(data.pages) ?? page}
+}
+export async function search(q: string, signal: AbortSignal) {
+  return titles((await json('search',{q},signal)).results)
+}
+
+// The same object is shared between shelves, details and the player. Keep fetched
+// season data on it, but never allocate thousands of placeholder episodes.
+export async function details(t: RemoteTitle, signal: AbortSignal) {
+  if (t.detailed) return
+  const raw = await json('title',{ type:t.type, id:t.id },signal)
+  signal.throwIfAborted()
+  const parsed = parseTitle({id:t.id, type:t.type, title:t.title, ...raw})
+  if (!parsed || parsed.id !== t.id || parsed.type !== t.type) throw Error('Invalid title response.')
+  for (const [k,v] of Object.entries(parsed)) if (v !== undefined && v !== '') Object.assign(t,{[k]:v})
+  t.detailed = true
+}
+export async function season(t: RemoteTitle, n: number, signal: AbortSignal) {
+  if (t.type !== 'tv' || t.loadedSeasons?.has(n)) return
+  const data = await json('season',{id:t.id,n},signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(data.episodes)) throw Error('Invalid episode response.')
+  const episodes = new Map<number,Episode>()
+  for (const raw of data.episodes) {
+    const item = object(raw)
+    const number = positive(item.n)
+    if (number) episodes.set(number,{
+      season:n, number, title:string(item.title) || 'Episode ' + number,
+      summary:string(item.overview), still:string(item.still), minutes:positive(item.runtime)
+    })
+  }
+  t.episodes = [...(t.episodes ?? []).filter(ep => ep.season !== n), ...episodes.values()]
+    .sort((a,b) => a.season - b.season || a.number - b.number)
+  t.loadedSeasons ??= new Set()
+  t.loadedSeasons.add(n)
+}
+
+export interface Stream {
+  key: string
+  play_url: string
+  kind: 'hls' | 'dash' | 'file'
+  language: string
+  language_code: string
+  original: boolean | null
+  height?: number
+  server: string
+  providerName: string
+}
+export interface Caption {
+  url: string
+  source: string
+  language: string
+  code: string
+  default: boolean
+  temporary?: boolean
+  name?: string
+}
+export interface Resolution {streams: Stream[], captions: Caption[], partial: boolean}
+const providers: Record<string,string> = {vidlink:'VidLink',vidrock:'VidRock',vidcore:'VidCore',opensubtitles:'OpenSubtitles'}
+function provider(name: string) {
+  const key = name.toLowerCase()
+  return Object.hasOwn(providers,key) ? providers[key] : name
+}
+export const captionLabel = (c: Caption) => [c.language,c.source].filter(Boolean).join(' · ')
+
+function tracks(values: unknown): Caption[] {
+  return array(values).flatMap(value => {
+    const c = object(value)
+    const url = mediaUrl(c.url)
+    if (!url) return []
+    return [{ url, source: provider(string(c.source)), language: string(c.language) || string(c.code) || 'Subtitles',
+      code: string(c.code), default: c.default === true, temporary: c.temporary === true,
+      name: c.temporary === true ? decodeURIComponent(url.split('/api/sub/file/')[1] || '') : undefined }]
+  })
+}
+
+export function resolution(data: Json): Resolution {
+  const streams: Stream[] = []
+  for (const value of array(data.streams)) {
+    const s = object(value)
+    // Never substitute the unproxied upstream URL.
+    const play_url = mediaUrl(s.play_url)
+    if (!play_url) continue
+    const kind = string(s.kind).toLowerCase() || (/\.mpd(?:$|\?)/i.test(play_url) ? 'dash' : /\.m3u8(?:$|\?)/i.test(play_url) ? 'hls' : 'file')
+    if (kind !== 'hls' && kind !== 'dash' && kind !== 'file') continue
+    const providerName = provider(string(s.providerName) || string(s.provider))
+    const height = positive(s.height) || positive(string(s.quality).match(/^(\d+)p?$/i)?.[1])
+    const server = string(s.server) || providerName || 'Server ' + (streams.length+1)
+    streams.push({
+      kind, play_url, key: string(s.key) || [providerName, server, s.language, height, kind,play_url].join('|'),
+      server, providerName, height, language:string(s.language) || string(s.language_code) || 'Unknown language',
+      language_code:string(s.language_code), original:typeof s.original === 'boolean' ? s.original : null,
+    })
+  }
+  return { streams, captions: tracks(data.captions), partial:data.partial === true }
+}
+
+function mediaQuery(t: RemoteTitle, episode?: Episode) {
+  return { type:t.type, tmdb:t.id, season:episode?.season, episode:episode?.number, orig:t.original_language }
+}
+export async function availableCaptions(t: RemoteTitle, episode: Episode | undefined, signal: AbortSignal) {
+  return tracks((await json('captions',mediaQuery(t,episode),signal)).captions)
+}
+
+/** A downloaded subtitle is deleted from the server when the player closes. */
+export async function releaseCaption(caption: Caption) {
+  if (!caption.temporary || !caption.name) return
+  try {
+    await fetch(apiBase + '/api/sub/release?name=' + encodeURIComponent(caption.name),
+      { credentials: 'omit', keepalive: true, signal: AbortSignal.timeout(4000) })
+  } catch { /* the server sweeps leftovers anyway */ }
+}
+
+export async function fetchCaption(caption: Caption, signal: AbortSignal) {
+  const response = await fetch(caption.url, {
+    signal: AbortSignal.any([signal,AbortSignal.timeout(12000)]), credentials:'omit',
+  })
+  if (!response.ok) throw Error('Subtitle download failed.')
+  const limit = 10 * 1024 * 1024
+  if (Number(response.headers.get('content-length')) > limit) throw Error('Subtitle file is too large.')
+  if (!response.body) throw Error('Empty subtitles.')
+  const reader = response.body.getReader()
+  const parts: BlobPart[] = []
+  let length = 0
+  try {
+    for (;;) {
+      const {done,value} = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > limit) {
+        await reader.cancel()
+        throw Error('Subtitle file is too large.')
+      }
+      parts.push(value)
+    }
+  } finally { reader.releaseLock() }
+  return new Blob(parts)
+}
+
+// Deliver the first usable source immediately, then expand the menus at most once.
+// Closing the player cancels the timer as well as any outstanding HTTP request.
+export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, signal: AbortSignal) {
+  const params = mediaQuery(t,ep)
+  const first = resolution(await json('resolve',params,signal))
+  yield first
+  if (!first.partial) return
+  signal.throwIfAborted()
+  await new Promise<void>((resolve,reject) => {
+    const timer = setTimeout(() => { signal.removeEventListener('abort',stop); resolve() },1500)
+    function stop() { clearTimeout(timer); reject(signal.reason) }
+    signal.addEventListener('abort',stop,{once:true})
+  })
+  yield resolution(await json('resolve',params,signal))
+}

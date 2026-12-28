@@ -1,0 +1,127 @@
+@media (hover: hover) and (pointer: fine) {
+  nav button:hover, .open-file:hover { color: #bbb }
+  .icon-button:hover { color: #d6d6d6 }
+  .primary:hover { background-color: #dedede }
+  .secondary:hover { background-color: #535356c9 }
+  .round:hover { border-color: white; background: #272727e8 }
+  .action:active, .round:active { transform: scale(.97) }
+  .tile:hover .cover { transform: scale(1.045); z-index: 2; box-shadow: 0 6px 16px #0007 }
+  .tile:hover :is(.tile-tools, .peek-play), .tile:hover .tile-play::after { opacity: 1 }
+  .row-arrow:hover { background-color: #090909da }
+  .row-arrow:hover svg { transform: scale(1.2) }
+  .episode:hover { background: #ffffff14 }
+  .episode:hover .ep-thumb span { opacity: 1 }
+}
+@media (min-width: 1850px) {
+  .shelf { --columns: 6 }
+  .tiles { grid-template-columns: repeat(6,minmax(0,1fr)) }
+}
+@media (min-width: 1000px) and (min-aspect-ratio: 21/10) {
+  .feature { --hero: max(455px, 39vw) }
+  .feature-copy h1 { width: 88% }
+}
+@media (max-width: 1099px) {
+  .shelf { --columns: 4 }
+  .tiles { grid-template-columns: repeat(4,minmax(0,1fr)) }
+  .feature-copy { width: 47vw }
+  .feature-copy h1 { width: 94% }
+  .feature { --hero: max(480px,46vw) }
+  .backdrop { object-position: 64% 30% }
+  .feature::after { background: linear-gradient(0deg,var(--base),#09090966 22%,transparent 44%),linear-gradient(90deg,#060606de,#06060692 36%,#05050512 71%) }
+  .summary { text-shadow: 0 1px 5px #000e }
+}
+@media (max-width: 870px) {
+  .feature .episode-code { display:none }
+  .shelf { --columns: 3 }
+  .tiles { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 15px 9px }
+  .feature-copy { width: 49vw }
+  .feature .cta { gap: 9px; font-size: 15px }
+  .feature .action { padding: 0 1.2em }
+  nav { gap: 16px }
+  #header { gap: 24px }
+  .actions { gap: 10px }
+  .open-file { width: 36px }
+  .open-file span { display: none }
+  #header:has(.expanded) nav { display: none }
+  #query { width: min(43vw, 360px) }
+  .feature .score { bottom: 13% }
+  .episode { gap: 12px }
+}
+@media (max-width: 660px) {
+  #header { flex-wrap: wrap; align-content: flex-start; gap: 0; height: calc(var(--top) + 35px); background-image: linear-gradient(#050505b8,transparent) }
+  #header .brand, .actions { height: var(--top); flex: none }
+  .brand .wordmark { width: 84px }
+  nav { order: 3; width: 100%; justify-content: flex-start; gap: clamp(20px,6.3vw,50px) }
+  nav button { font-size: 14px; min-height: 34px; text-shadow: 0 2px 5px black }
+  #header:has(.expanded) { height: var(--top); flex-wrap: nowrap; background-color: #090909 }
+  #header:has(.expanded) .brand { display: none }
+  #header:has(.expanded) .actions { width:100% }
+  #search.expanded { flex: 1 }
+  #query { flex:1; min-width:0; width:1px; font-size:16px }
+  .feature { --hero: clamp(516px, 77svh, 700px); padding: 0 var(--gutter) clamp(36px, 5svh, 52px); align-items: flex-end; justify-content: center }
+  .feature-copy { width: 100%; align-items: center; text-align: center }
+  .feature-copy h1 { width: min(84%,390px); margin-bottom: 16px }
+  .feature .meta { font-size: 13px; text-shadow: 0 1px 4px #000 }
+  .feature .summary { display: none }
+  .feature .cta { margin-top: 20px; gap: 9px }
+  .feature .action { padding-inline: 1.28em; height: 44px }
+  .feature .round { width: 42px; height: 42px }
+  .score { display: none }
+  .backdrop, .feature::after { height: 100% }
+  .backdrop { object-position: 75% 0 }
+  .feature::after { background: linear-gradient(180deg,#080808ac,transparent 31%,#0808080c 49%,#080808cb 75%,var(--base)) }
+  .shelf { --columns: 2.23; --gap: 8px }
+  .shelf h2 { font-size: 19px; margin-bottom: 10px }
+  .shelf + .shelf { margin-top: 20px }
+  .shelves { padding-bottom: 44px }
+  .tiles { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 8px }
+  .collection { padding-top: calc(var(--top) + 63px) }
+  .collection h1 { font-size: 24px }
+  #header:has(.expanded) + #browse .collection { padding-top: calc(var(--top) + 22px) }
+  .row-arrow { display:none }
+  #details { max-height: 92svh; width: 96vw }
+  .detail-art { min-height: 230px; aspect-ratio: 1.5 }
+  .detail-art > img { object-position: 68% center }
+  .detail-text .cta { font-size: 14px }
+  .details-body { padding: 20px 5% }
+  .details-body > p { font-size: 15px }
+  .info-line .meta { font-size: 13px }
+  .info-line { flex-wrap:wrap; gap:7px }
+  .rating { font-size: 11px }
+  .seasons select { font-size: 14px }
+  .episode { padding: 14px 0; gap: 10px }
+  .ep-thumb { width: 29% }
+  .ep-num { font-size: 16px; min-width:1em }
+  .ep-copy b { font-size: 14px }
+  .ep-copy span { font-size: 12px; display:-webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow:hidden }
+  .ep-length { font-size: 12px }
+}
+@media (max-width: 390px) {
+  .detail-text .episode-code { display:none }
+  nav { gap: 5.8vw }
+  .feature .cta { font-size: 14px }
+  .feature .action { padding: 0 1em }
+  .feature .meta { font-size:12px }
+  .cta { gap: 7px }
+  .detail-text .primary { padding-inline: 12px }
+  .shelf { --columns: 1.85 }
+}
+@media (max-height: 540px) and (min-width: 661px) {
+  :root { --top: 54px }
+  .feature { --hero: max(345px, 75svh) }
+  .feature-copy { width: 46vw }
+  .feature-copy h1 { width: 78%; margin-bottom: 12px }
+  .feature .cta { font-size: 14px; margin-top: 13px }
+  .feature .summary { font-size: 14px }
+  .feature .meta { font-size:13px }
+}
+@media (hover:none), (pointer:coarse) {
+  .row-arrow { display:none }
+  .tile-tools { opacity:1; right: 5px; bottom:5px }
+  .tile-tools .round { height: 30px; width: 30px }
+  .tile-tools [data-action="save"], .tile-tools [data-action="forget"], .peek-play { display:none }
+  .tile-tools .round:last-child { background: #090909a6; padding: 3px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile:hover .cover, .row-arrow:hover svg, .action:active, .round:active { transform: none }
+}

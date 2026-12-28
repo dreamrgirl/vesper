@@ -1,0 +1,936 @@
+import * as api from './api.ts'
+import { StreamingSession, audioChoice, type AudioChoice } from './streaming.ts'
+import { epCode, line, nextEpisode, firstEpisode, sameEpisode, type RemoteTitle, type Episode, type Title } from './catalog.ts'
+import { cueFrame, readSubtitles, type Cue } from './captions.ts'
+import { audioMenu, qualityMenu, playerTitle, captionMenu, controls, episodeMenu, shortcutMenu, speedMenu, speeds, type Menu } from './controls.ts'
+import { icon, type Icon } from './icons.ts'
+import { FramePreview } from './frames.ts'
+import { positionKey, getPosition, setPosition } from './history.ts'
+import { subtitleFiles } from './local.ts'
+import { clamp, clock, read, required, save, spoken } from './utils.ts'
+
+const menus = new Set(['audio','quality','captions','speed','episodes','keys'])
+// Only the locally embedded Windows build implements these two messages.
+interface WindowBridge extends EventTarget {
+  postMessage(message: 'vesper:enter' | 'vesper:leave'): void
+}
+const desktop = location.origin === 'https://vesper.localhost'
+  ? (window as Window & { chrome?: { webview?: WindowBridge } }).chrome?.webview : undefined
+// A reload can happen while a previous document owned the borderless window.
+desktop?.postMessage('vesper:leave')
+const numericPref = (key: string, fallback: number, max: number) => {
+  const n = Number(read(key, fallback))
+  return Number.isFinite(n) ? clamp(n,0,max) : fallback
+}
+
+export class Player {
+  readonly host: HTMLDialogElement
+  readonly close: () => void
+  readonly chooseFile: () => void
+  private title!: Title
+  private ep?: Episode
+  private video!: HTMLVideoElement
+  private panel!: HTMLElement
+  private sub!: HTMLElement
+  private seek!: HTMLInputElement
+  private volume!: HTMLInputElement
+  private abort = new AbortController()
+  private objectURL?: string
+  private cues: Cue[] = []
+  private track = ''
+  private subtitleRevision = 0
+  private captionTimer = 0
+  private cc = read('cc', true)
+  private size = Math.round(numericPref('size',1,2))
+  private delay = 0
+  private autoplay = read('auto',false)
+  private menu?: Menu
+  private season = 1
+  private hideTimer = 0
+  private spinnerTimer = 0
+  private noticeTimer = 0
+  private flashTimer = 0
+  private lastSave = 0
+  private elapsed = read('elapsed',false)
+  private lastTouch = 0
+  private scrubbing = false
+  private wasPlaying = false
+  private finished = false
+  private hover = false
+  private restoreFullscreen = false
+  private nativeFullscreen = false
+  private readonly windowChanged = (event: Event) => {
+    const state = (event as MessageEvent).data
+    if (state === 'vesper:failed') { this.notice('Unable to switch window size.'); return }
+    if (state === 'vesper:full' || state === 'vesper:window') {
+      this.nativeFullscreen = state === 'vesper:full'
+      this.updateFull()
+    }
+  }
+  private streaming?: StreamingSession
+  private preferredAudio?: AudioChoice
+  private preferredSubtitle?: Pick<api.Caption,'language'|'code'|'source'>
+  private resolving = false
+  private loadingSeasons = new Set<number>()
+  private failedSeasons = new Set<number>()
+  private tracks: api.Caption[] = []
+  private subtitleRequest?: AbortController
+  private checkingCaptions = false
+  private captionChecked = false
+  private autoCaptionTried = false
+  private downloading = ''
+  private keyboard = false
+  private framePreview?: FramePreview
+
+  constructor(host: HTMLDialogElement, close: () => void, chooseFile: () => void) {
+    this.host = host
+    this.close = close
+    this.chooseFile = chooseFile
+    desktop?.addEventListener('message',this.windowChanged)
+  }
+
+  private el<T extends HTMLElement = HTMLElement>(selector: string) {
+    return required<T>(selector, this.host)
+  }
+  private action(name: string) {
+    return this.host.querySelector<HTMLButtonElement>('.chrome [data-do="' + name + '"]')
+  }
+
+  open(title: Title, episode?: Episode, restart = false) {
+    if (this.video) this.unload()
+    if (title !== this.title) {
+      this.preferredAudio = undefined
+      this.preferredSubtitle = undefined
+    }
+    this.abort = new AbortController()
+    this.title = title
+    this.ep = episode
+    this.season = episode?.season ?? 1
+    this.menu = undefined
+    this.finished = this.scrubbing = this.hover = this.keyboard = false
+    this.cc = read('cc',true)
+    this.track = ''
+    this.cues = []
+    this.delay = this.lastSave = 0
+    this.tracks = []
+    this.loadingSeasons.clear()
+    this.failedSeasons.clear()
+    this.resolving = !title.local
+    this.checkingCaptions = this.captionChecked = this.autoCaptionTried = false
+    this.host.className = title.local ? 'local-player' : 'stream-player'
+    this.host.innerHTML = controls(title, episode, !!document.pictureInPictureEnabled, !!desktop || document.fullscreenEnabled)
+    this.video = this.el('video')
+    const v = this.video
+    this.panel = this.el('#options')
+    this.sub = this.el('.captions')
+    this.seek = this.el('.timeline input')
+    this.volume = this.el('.volume input')
+    document.title = line(title, episode) + ' · Vesper'
+    if (!this.host.open) this.host.showModal()
+    this.host.focus({ preventScroll: true })
+    const { signal } = this.abort
+    this.events(signal)
+    v.volume = numericPref('volume', .8, 1)
+    v.muted = read('muted', false)
+    const speed = Number(read('speed',1))
+    v.defaultPlaybackRate = speeds.includes(speed) ? speed : 1
+    v.playbackRate = v.defaultPlaybackRate
+    const was = getPosition(title,episode)
+    const at = !restart && was && !was.complete ? was.elapsed : 0
+    const chosen = subtitleFiles.get(positionKey(title,episode))
+    if (chosen) void this.addSubtitles(chosen, true)
+    this.updateVolume()
+    this.updateCaptions()
+    this.updateFull()
+    this.wake()
+    this.buffer()
+    if (title.local) {
+      const file = episode?.file ?? title.file
+      if (!file) { this.error(); return }
+      v.addEventListener('loadedmetadata',() => {
+        if (at > 0 && at < v.duration - .25) v.currentTime = at
+        this.updateDuration()
+        this.updateCaptions()
+      },{signal,once:true})
+      this.objectURL = URL.createObjectURL(file)
+      v.src = this.objectURL
+      this.play()
+    } else {
+      this.streaming = new StreamingSession(v,at,{
+        loading: () => {
+          this.host.classList.remove('unavailable')
+          this.el('.error').hidden = true
+          this.seek.disabled = true
+          this.el('.loaded').style.width = '0%'
+          this.buffer()
+        },
+        ready: play => {
+          this.updateDuration()
+          this.updateCaptions()
+          if (play) this.play()
+          else { v.pause(); this.buffer(false) }
+        },
+        changed: () => {
+          if (this.menu === 'audio' || this.menu === 'quality') this.refreshMenu()
+        },
+        failed: () => this.error(),
+        notice: text => this.notice(text),
+      })
+      void this.resolve(title,signal)
+    }
+  }
+
+  private async resolve(t: RemoteTitle, signal: AbortSignal) {
+    // Title metadata gives the resolver the original audio language. Failure to
+    // get optional metadata must not block playing a valid TMDB identifier.
+    const metadata = api.details(t,signal).catch(() => {})
+    let timer = 0
+    const timeout = new Promise<void>(resolve => { timer = window.setTimeout(resolve,1200) })
+    await Promise.race([metadata,timeout])
+    clearTimeout(timer)
+    if (signal.aborted) return
+    if (this.ep) {
+      if (!t.seasons?.some(s => s.n === this.ep!.season) && t.seasons?.length) this.ep = firstEpisode(t)
+      this.season = this.ep!.season
+      this.updateEpisode()
+      void this.loadSeason(this.season)
+      // If the title endpoint is slow, let season controls catch up later.
+      if (!t.detailed) void metadata.then(() => {
+        if (!signal.aborted && t.detailed) this.updateEpisode()
+      })
+    }
+    try {
+      let pass = 0
+      for await (const result of api.resolveStreams(t,this.ep,signal)) {
+        if (signal.aborted) return
+        const final = ++pass === 2 || !result.partial
+        this.resolving = !final
+        this.offerCaptions(result.captions)
+        this.streaming?.receive(result.streams,final,this.preferredAudio)
+        if (final && this.menu === 'captions') void this.refreshCaptions()
+      }
+    } catch {
+      if (signal.aborted) return
+      this.resolving = false
+      this.streaming?.receive([],true)
+      if (this.menu === 'captions') this.refreshMenu()
+    }
+  }
+
+  private updateEpisode() {
+    if (!this.ep) return
+    this.ep = this.title.episodes?.find(e => sameEpisode(e,this.ep)) ?? this.ep
+    const heading = playerTitle(this.title,this.ep)
+    document.title = line(this.title,this.ep) + ' · Vesper'
+    this.el('.now-playing').innerHTML = this.el('.mobile-title').innerHTML = heading
+    const next = nextEpisode(this.title,this.ep)
+    this.host.querySelectorAll<HTMLElement>('[data-do="next"]').forEach(b => b.hidden = !next)
+    this.el('.end-screen p').textContent = next ? 'Up next' : 'Finished'
+    this.el('.end-screen h2').textContent = next ? epCode(next) + '  ' + next.title : this.title.title
+    this.el('.end-screen [data-do="replay"]').className = 'action ' + (next ? 'secondary' : 'primary')
+    if (this.menu === 'episodes') this.refreshMenu()
+  }
+
+  private async loadSeason(n: number) {
+    const t = this.title
+    if (t.local || t.loadedSeasons?.has(n) || this.loadingSeasons.has(n)) return
+    const {signal} = this.abort
+    this.loadingSeasons.add(n)
+    this.failedSeasons.delete(n)
+    try {
+      await api.season(t,n,signal)
+      if (!signal.aborted) this.updateEpisode()
+    } catch {
+      if (!signal.aborted) {
+        this.failedSeasons.add(n)
+        if (this.menu === 'episodes' && n === this.season) this.refreshMenu()
+      }
+    } finally {
+      if (!signal.aborted) this.loadingSeasons.delete(n)
+    }
+  }
+
+  private events(signal: AbortSignal) {
+    const v = this.video
+    const listen = <T extends keyof HTMLMediaElementEventMap>(name: T, handler: () => void) =>
+      v.addEventListener(name, handler, {signal})
+    listen('play', () => {
+      this.finished = false
+      this.el('.end-screen').hidden = true
+      this.button('toggle','pause','Pause (Space)')
+      this.wake()
+    })
+    listen('playing', () => { this.buffer(false); this.wake(); this.updateCaptions() })
+    listen('ratechange', () => this.updateCaptions())
+    listen('pause', () => {
+      this.button('toggle', 'play','Play (Space)')
+      this.wake()
+      this.buffer(false)
+      clearTimeout(this.captionTimer)
+      if (!this.scrubbing) this.remember()
+    })
+    listen('waiting', () => { clearTimeout(this.captionTimer); this.buffer() })
+    listen('canplay', () => this.buffer(false))
+    listen('durationchange', () => this.updateDuration())
+    listen('timeupdate', () => {
+      this.updateTime()
+      if (performance.now() - this.lastSave > 2500 && !v.paused) this.remember()
+    })
+    listen('progress', () => this.updateBuffer())
+    listen('seeked', () => { this.buffer(false); this.updateTime() })
+    listen('volumechange', () => this.updateVolume())
+    listen('ended', () => this.end())
+    listen('error', () => { if (this.title.local) this.error() })
+    this.host.addEventListener('cancel', e => {
+      e.preventDefault()
+      if (this.menu) this.closeMenu()
+      else if (this.nativeFullscreen) void this.fullscreen()
+      else this.close()
+    }, {signal})
+    this.host.addEventListener('click', event => this.clicked(event), {signal})
+    this.host.addEventListener('pointermove', e => {
+      if (e.pointerType === 'mouse') {
+        this.keyboard = false
+        this.hover = !!(e.target as Element).closest('.control-row,.timing,.player-top button')
+        this.wake()
+      }
+    }, {signal})
+    this.host.addEventListener('pointerdown', e => {
+      this.keyboard = false
+      if (e.pointerType !== 'mouse') this.lastTouch = Date.now()
+    }, {signal})
+    this.host.addEventListener('pointerleave', () => { this.hover = false; this.wake() }, {signal})
+    this.host.addEventListener('dblclick', e => {
+      if ((e.target as Element).closest('.picture') && Date.now() - this.lastTouch > 700) void this.fullscreen()
+    }, {signal})
+    this.host.addEventListener('focusin', () => { if (this.keyboard) this.wake() }, {signal})
+    this.host.addEventListener('change', e => {
+      const field = e.target as HTMLInputElement
+      if (field.id === 'sub-file') {
+        if (field.files?.[0]) void this.addSubtitles(field.files[0])
+        field.value = ''
+      } else if (field.matches('select')) {
+        this.season = Number(field.value)
+        void this.loadSeason(this.season)
+        this.renderMenu()
+        this.el('select').focus()
+      }
+    }, {signal})
+    this.volume.addEventListener('input', () => {
+      v.volume = Number(this.volume.value)
+      v.muted = v.volume === 0
+    }, {signal})
+    this.seek.addEventListener('pointerdown', () => {
+      this.scrubbing = true
+      this.wasPlaying = !v.paused
+      v.pause()
+    }, {signal})
+    this.seek.addEventListener('input', () => this.to(Number(this.seek.value)), {signal})
+    const done = () => {
+      if (!this.scrubbing) return
+      this.scrubbing = false
+      if (this.wasPlaying) this.play()
+      else this.remember()
+      this.wake()
+    }
+    window.addEventListener('pointerup', done, {signal})
+    window.addEventListener('pointercancel', done, {signal})
+    this.seek.addEventListener('pointermove', e => this.preview(e.clientX), {signal})
+    this.seek.addEventListener('pointerleave', () => this.hidePreview(), {signal})
+    document.addEventListener('keydown', e => this.key(e), {signal})
+    document.addEventListener('fullscreenchange', () => this.updateFull(), {signal})
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.remember()
+      else this.updateCaptions()
+    }, {signal})
+    window.addEventListener('pagehide', () => this.remember(), {signal})
+    window.addEventListener('resize', () => this.fitCaption(), {signal})
+  }
+
+  private button(name: string, glyph: Icon, label: string) {
+    const button = this.action(name)
+    if (!button) return
+    button.setAttribute('aria-label',label)
+    button.dataset.tip = label
+    button.innerHTML = icon(glyph)
+  }
+
+  private play() {
+    const v = this.video
+    v.play().catch(err => {
+      if (v !== this.video || err.name === 'AbortError' || this.abort.signal.aborted) return
+      this.buffer(false)
+      if (err.name === 'NotAllowedError') this.notice('Press Play to start')
+      else if (!this.streaming) this.error()
+    })
+  }
+  private toggle() {
+    if (this.streaming && this.streaming.state !== 'ready') {
+      if (this.streaming.state === 'failed') this.open(this.title,this.ep)
+      else this.streaming.togglePending()
+      return
+    }
+    if (this.video.paused) { this.play(); this.flash('play') }
+    else { this.video.pause(); this.flash('pause') }
+  }
+  private remember() {
+    const v = this.video
+    if (this.streaming && this.streaming.state !== 'ready') return
+    if (this.finished || v.error || v.ended || !v.readyState || !Number.isFinite(v.duration)) return
+    if (v.currentTime >= .25 || this.lastSave) {
+      setPosition(this.title, this.ep, v.currentTime, v.duration)
+      this.lastSave = performance.now()
+    }
+  }
+  private end() {
+    this.finished = true
+    this.closeMenu()
+    this.buffer(false)
+    this.wake()
+    setPosition(this.title, this.ep, this.video.duration, this.video.duration, true)
+    const next = nextEpisode(this.title, this.ep)
+    if (this.autoplay && next) this.open(this.title, next, true)
+    else this.el('.end-screen').hidden = false
+  }
+  private to(seconds: number) {
+    if (!Number.isFinite(this.video.duration)) return
+    if (seconds < this.video.duration) {
+      this.finished = false
+      this.el('.end-screen').hidden = true
+    }
+    this.video.currentTime = clamp(seconds, 0, this.video.duration)
+    this.updateTime()
+    this.wake()
+  }
+  private skip(delta: number) {
+    this.to(this.video.currentTime + delta)
+    this.flash(delta > 0 ? 'forward' : 'rewind')
+  }
+  private updateDuration() {
+    const d = this.video.duration
+    if (d > 0 && Number.isFinite(d)) {
+      this.seek.max = String(d)
+      this.seek.disabled = false
+      this.updateTime()
+    }
+  }
+  private updateTime() {
+    const { currentTime: t, duration: d } = this.video
+    if (!d || !Number.isFinite(d)) return
+    if (!this.scrubbing) this.seek.value = String(t)
+    this.seek.setAttribute('aria-valuetext',spoken(t) + ' of ' + spoken(d))
+    this.el('.played').style.width = (100 * t / d) + '%'
+    const label = this.el('.remaining')
+    label.textContent = this.elapsed ? clock(t) + ' / ' + clock(d) : clock(d - t)
+    label.setAttribute('aria-label',this.elapsed ? 'Show remaining time' : 'Show elapsed time')
+    this.updateCaptions()
+  }
+  private updateBuffer() {
+    const { buffered, currentTime: t, duration: d } = this.video
+    if (!Number.isFinite(d)) return
+    let end = t
+    for (let i = 0; i < buffered.length; i++)
+      if (buffered.start(i) <= t && buffered.end(i) >= t) end = buffered.end(i)
+    this.el('.loaded').style.width = clamp(100 * end/d,0,100) + '%'
+  }
+  private preview(x: number) {
+    const d = this.video.duration
+    if (!d || !Number.isFinite(d)) return
+    const rail = this.seek.getBoundingClientRect()
+    const offset = clamp(x - rail.left, 0, rail.width)
+    const time = d * offset/rail.width
+    const card = this.el('.seek-card')
+    card.hidden = false
+    required('span',card).textContent = clock(time)
+    const thumb = required('div',card)
+    if (this.objectURL && matchMedia('(hover:hover)').matches) {
+      if (!this.framePreview) {
+        thumb.hidden = true
+        this.framePreview = new FramePreview(this.objectURL,thumb)
+      }
+      this.framePreview.show(time)
+    } else thumb.hidden = true
+    const half = this.framePreview ? clamp(innerWidth * .065,52.5,130) : card.offsetWidth / 2
+    card.style.left = clamp(offset,half,rail.width - half) + 'px'
+  }
+  private hidePreview() {
+    this.el('.seek-card').hidden = true
+    this.framePreview?.destroy()
+    this.framePreview = undefined
+  }
+
+  private updateVolume() {
+    const {volume,muted} = this.video
+    const silent = muted || volume === 0
+    this.button('mute',silent ? 'mute' : 'speaker', silent ? 'Unmute (M)' : 'Mute (M)')
+    this.volume.value = String(silent ? 0 : volume)
+    this.volume.style.setProperty('--fill', Number(this.volume.value) * 100 + '%')
+    save('volume',volume)
+    save('muted',muted)
+  }
+  private mute() {
+    if (!this.video.volume) { this.video.volume = .6; this.video.muted = false }
+    else this.video.muted = !this.video.muted
+    this.flash(this.video.muted ? 'mute' : 'speaker')
+  }
+  private updateFull() {
+    const full = this.nativeFullscreen || !!document.fullscreenElement
+    this.button('full',full ? 'shrink' : 'expand', full ? 'Exit full screen (F)' : 'Full screen (F)')
+    this.fitCaption()
+  }
+  private async fullscreen() {
+    if (desktop) {
+      desktop.postMessage(this.nativeFullscreen ? 'vesper:leave' : 'vesper:enter')
+      return
+    }
+    if (!document.fullscreenEnabled) return
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else {
+        await document.documentElement.requestFullscreen()
+        this.restoreFullscreen = true
+      }
+    } catch { this.notice('Full screen isn’t available in this window.') }
+  }
+  private async pip() {
+    if (!document.pictureInPictureEnabled) return
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture()
+      else await this.video.requestPictureInPicture()
+    } catch { this.notice('Picture in picture isn’t available for this video.') }
+  }
+
+  private cancelSubtitle() {
+    this.subtitleRequest?.abort()
+    this.subtitleRequest = undefined
+    this.downloading = ''
+    return ++this.subtitleRevision
+  }
+
+  private offerCaptions(list: api.Caption[]) {
+    for (const c of list) {
+      const i = this.tracks.findIndex(t => t.url === c.url || (t.source === c.source && t.language === c.language && t.code === c.code))
+      if (i < 0) this.tracks.push(c)
+      else if (this.track !== this.tracks[i].url && this.downloading !== this.tracks[i].url) this.tracks[i] = c
+    }
+    if (this.cc && !this.track && !this.downloading && !this.autoCaptionTried && this.tracks.length &&
+        !subtitleFiles.has(positionKey(this.title,this.ep))) {
+      this.autoCaptionTried = true
+      void this.download(this.defaultSubtitle(),true)
+    }
+    if (this.menu === 'captions') this.refreshMenu()
+  }
+
+  private defaultSubtitle() {
+    const pref = this.preferredSubtitle
+    const match = (c: api.Caption) => pref?.code ? c.code === pref.code : c.language === pref?.language
+    return this.tracks.find(c => match(c) && c.source === pref?.source)
+      ?? this.tracks.find(match) ?? this.tracks.find(c => c.default) ?? this.tracks[0]
+  }
+
+  private async refreshCaptions() {
+    if (this.title.local || this.tracks.length || this.captionChecked || this.checkingCaptions || this.resolving) return
+    const {signal} = this.abort
+    this.checkingCaptions = true
+    this.captionChecked = true
+    if (this.menu === 'captions') this.refreshMenu()
+    try {
+      const list = await api.availableCaptions(this.title,this.ep,signal)
+      if (!signal.aborted) this.offerCaptions(list)
+    } catch {
+      if (!signal.aborted) this.captionChecked = false
+    } finally {
+      if (!signal.aborted) {
+        this.checkingCaptions = false
+        if (this.menu === 'captions') this.refreshMenu()
+      }
+    }
+  }
+
+  private async download(caption: api.Caption, automatic = false) {
+    const revision = this.cancelSubtitle()
+    this.subtitleRequest = new AbortController()
+    this.downloading = caption.url
+    const {signal} = this.subtitleRequest
+    if (this.menu === 'captions') this.refreshMenu()
+    try {
+      const cues = await readSubtitles(await api.fetchCaption(caption,signal))
+      if (revision !== this.subtitleRevision || signal.aborted) return
+      this.cues = cues
+      this.track = caption.url
+      this.delay = 0
+      this.cc = true
+      if (!automatic) {
+        const {language,code,source} = caption
+        this.preferredSubtitle = {language,code,source}
+        save('cc',true)
+        if (this.menu === 'captions') this.closeMenu()
+        this.notice(api.captionLabel(caption))
+      }
+      this.updateCaptions()
+    } catch {
+      if (revision === this.subtitleRevision && !signal.aborted) this.notice('Couldn’t load subtitles. Try another track.')
+    } finally {
+      if (revision === this.subtitleRevision) {
+        this.downloading = ''
+        if (this.menu === 'captions') this.refreshMenu()
+      }
+    }
+  }
+
+  async addSubtitles(file: File, restore = false) {
+    const revision = this.cancelSubtitle()
+    try {
+      const cues = await readSubtitles(file)
+      if (revision !== this.subtitleRevision) return
+      this.cues = cues
+      this.track = 'local'
+      subtitleFiles.set(positionKey(this.title,this.ep),file)
+      if (!restore) save('cc',this.cc = true)
+      this.delay = 0
+      if (!restore) this.closeMenu()
+      this.updateCaptions()
+      if (!restore) this.notice('Subtitles loaded')
+    } catch (e) {
+      if (revision === this.subtitleRevision) this.notice((e as Error).message)
+    }
+  }
+  private updateCaptions() {
+    const enabled = !!this.track && this.cc
+    this.action('captions')!.classList.toggle('on',enabled)
+    const time = this.video.currentTime - this.delay
+    const { text, nextChange } = enabled ? cueFrame(this.cues,time) : { text: '', nextChange: Infinity }
+    // A short line can start and finish between two media timeupdate events.
+    // Only wake for an imminent cue boundary, and re-sync on seeks or rate changes.
+    clearTimeout(this.captionTimer)
+    if (!this.video.paused && this.video.readyState >= 3 && !document.hidden) {
+      const ms = (nextChange - time) * 1000 / this.video.playbackRate
+      if (ms < 1000) this.captionTimer = window.setTimeout(() => this.updateCaptions(),Math.max(16, ms + 2))
+    }
+    if (this.sub.textContent !== text || this.sub.dataset.size !== String(this.size)) {
+      this.sub.dataset.size = String(this.size)
+      this.sub.textContent = text
+      this.fitCaption()
+    }
+  }
+  private fitCaption() {
+    if (!this.sub || !this.sub.textContent) return
+    this.sub.style.fontSize = ''
+    const cap = Math.max(32, Math.min(innerHeight * .34, innerHeight - 180))
+    let px = parseFloat(getComputedStyle(this.sub).fontSize)
+    // Keep long multiline or unbroken cues inside the picture, including on a phone.
+    for (let i = 0; i < 7 && this.sub.scrollHeight > cap && px > 12; i++) {
+      px = Math.max(12, px * .87)
+      this.sub.style.fontSize = px + 'px'
+    }
+    this.host.style.setProperty('--cue-height', Math.ceil(this.sub.getBoundingClientRect().height) + 'px')
+  }
+  private setCaptions(on: boolean) {
+    if (!on) this.cancelSubtitle()
+    if (on && !this.track) {
+      if (this.tracks.length) void this.download(this.defaultSubtitle())
+      else if (this.title.local) this.el<HTMLInputElement>('#sub-file').click()
+      else if (this.menu !== 'captions') this.openMenu('captions')
+      return
+    }
+    save('cc',this.cc = on)
+    this.updateCaptions()
+    this.closeMenu()
+    this.notice(on ? 'Subtitles on' : 'Subtitles off')
+  }
+  private refreshMenu() {
+    if (!this.menu) return
+    const old = this.panel.scrollTop
+    const focus = this.panel.contains(document.activeElement) ? document.activeElement as HTMLElement : null
+    this.renderMenu()
+    this.panel.scrollTop = old
+    if (focus) {
+      const selector = focus.matches('select') ? 'select' : focus.dataset.do ? '[data-do="' + focus.dataset.do + '"]' : ''
+      if (selector) this.panel.querySelector<HTMLElement>(selector)?.focus({preventScroll:true})
+    }
+    this.fitCaption()
+  }
+  private renderMenu() {
+    if (!this.menu) return
+    this.panel.className = 'panel-' + this.menu
+    switch (this.menu) {
+      case 'episodes':
+        this.panel.innerHTML = episodeMenu(this.title,this.ep!,this.season,this.autoplay)
+        if (this.failedSeasons.has(this.season)) this.el('.ep-rows').innerHTML =
+          '<button class="season-status" data-do="retry-season">Couldn’t load episodes. Retry</button>'
+        break
+      case 'audio':
+        this.panel.innerHTML = audioMenu(this.streaming!)
+        break
+      case 'quality':
+        this.panel.innerHTML = qualityMenu(this.streaming!)
+        break
+      case 'captions':
+        this.panel.innerHTML = captionMenu({
+          local:subtitleFiles.get(positionKey(this.title,this.ep))?.name,
+          on:this.cc && !!this.track, selected:this.track, tracks:this.tracks, downloading:this.downloading,
+          size:this.size, delay:this.delay, loading:this.resolving || this.checkingCaptions,
+        })
+        break
+      case 'speed':
+        this.panel.innerHTML = speedMenu(this.video.playbackRate)
+        break
+      case 'keys':
+        this.panel.innerHTML = shortcutMenu(!this.title.local)
+        break
+    }
+  }
+  private openMenu(which: Menu) {
+    if (!this.action(which)) return
+    if (this.menu === which) { this.closeMenu(); return }
+    this.closeMenu()
+    this.menu = which
+    this.action(which)!.setAttribute('aria-expanded','true')
+    this.season = this.ep?.season ?? 1
+    if (which === 'episodes') void this.loadSeason(this.season)
+    if (which === 'captions') void this.refreshCaptions()
+    this.renderMenu()
+    this.panel.hidden = false
+    this.fitCaption()
+    this.panel.scrollTop = 0
+    this.panel.querySelector<HTMLElement>('[aria-current]')?.scrollIntoView({block:'nearest'})
+    if (this.keyboard) this.panel.querySelector<HTMLElement>('select, button[aria-pressed="true"],button')?.focus()
+    this.wake()
+  }
+  private closeMenu() {
+    if (this.menu) {
+      const button = this.action(this.menu)
+      button?.setAttribute('aria-expanded','false')
+      if (this.keyboard) button?.focus({preventScroll:true})
+      this.panel.hidden = true
+      this.panel.innerHTML = ''
+      this.menu = undefined
+      this.fitCaption()
+      this.wake()
+    }
+  }
+  private clicked(e: MouseEvent) {
+    const target = e.target as HTMLElement
+    const button = target.closest<HTMLButtonElement>('button')
+    const what = button?.dataset.do ?? ''
+    if (this.menu && !this.panel.contains(target) && !menus.has(what)) {
+      this.closeMenu()
+      if (!button) return
+    }
+    if (!button) {
+      if (!target.closest('.picture')) return
+      if (Date.now() - this.lastTouch < 700) {
+        if (this.host.classList.contains('quiet')) this.wake()
+        else if (this.video.paused) this.toggle()
+        else this.hide()
+      } else this.toggle()
+      return
+    }
+    this.wake()
+    if (button.dataset.action === 'episode') {
+      const ep = this.title.episodes?.find(ep => ep.season === Number(button.dataset.season) && ep.number === Number(button.dataset.number))
+      if (sameEpisode(ep,this.ep)) this.closeMenu()
+      else if (ep) this.open(this.title,ep)
+      return
+    }
+    if (menus.has(what)) { this.openMenu(what as Menu); return }
+    this.do(what)
+  }
+
+  private do(action: string) {
+    if (action.startsWith('track-')) {
+      const caption = this.tracks[Number(action.slice(6))]
+      if (caption) void this.download(caption)
+      return
+    }
+    if (this.streaming && (action.startsWith('source-') || action.startsWith('quality-'))) {
+      const session = this.streaming
+      this.closeMenu()
+      this.remember()
+      if (action.startsWith('source-')) session.choose(Number(action.slice(7)))
+      else session.quality(action === 'quality-auto' ? undefined : Number(action.slice(8)))
+      if (session.current) this.preferredAudio = audioChoice(session.current)
+      return
+    }
+    switch (action) {
+      case 'retry': this.open(this.title,this.ep); return
+      case 'servers': this.openMenu('audio'); return
+      case 'retry-season': void this.loadSeason(this.season); this.renderMenu(); return
+      case 'back': this.close(); return
+      case 'open': this.chooseFile(); return
+      case 'toggle': this.toggle(); break
+      case 'mute': this.mute(); break
+      case 'rewind': this.skip(-10); break
+      case 'forward': this.skip(10); break
+      case 'replay': this.to(0); this.play(); break
+      case 'full': void this.fullscreen(); break
+      case 'pip': void this.pip(); break
+      case 'time': save('elapsed',this.elapsed = !this.elapsed); this.updateTime(); break
+      case 'next': {
+        const next = nextEpisode(this.title,this.ep)
+        if (next) this.open(this.title,next)
+        return
+      }
+      case 'auto': {
+        save('auto',this.autoplay = !this.autoplay)
+        this.el('.autoplay').setAttribute('aria-checked',String(this.autoplay))
+        return
+      }
+      case 'cc-local': {
+        const file = subtitleFiles.get(positionKey(this.title,this.ep))
+        if (file) void this.addSubtitles(file)
+        return
+      }
+      case 'cc-off': this.setCaptions(false); return
+      case 'sub-file': this.el<HTMLInputElement>('#sub-file').click(); return
+      case 'sync': case 'earlier': case 'later': {
+        const change = action === 'later' ? .25 : -.25
+        this.delay = action === 'sync' ? 0 : clamp(this.delay+change, -60, 60)
+        break
+      }
+      default:
+        if (action.startsWith('size-')) save('size',this.size = Number(action.slice(5)))
+        if (action.startsWith('rate-')) {
+          this.video.defaultPlaybackRate = this.video.playbackRate = Number(action.slice(5))
+          save('speed',this.video.playbackRate)
+          this.closeMenu()
+          return
+        }
+    }
+    if (this.menu === 'captions') {
+      this.updateCaptions()
+      const top = this.panel.scrollTop
+      this.renderMenu()
+      this.panel.scrollTop = top
+      if (this.keyboard) this.panel.querySelector<HTMLElement>('[data-do="' + action + '"]')?.focus()
+    }
+  }
+
+  private key(e: KeyboardEvent) {
+    if (e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented) return
+    const target = e.target as HTMLElement
+    const key = e.key.toLowerCase()
+    if (key === 'tab') {
+      this.keyboard = true
+      this.wake()
+      return
+    }
+    if (target.matches('select')) return
+    if (key === 'escape') {
+      if (this.menu) { e.preventDefault(); this.closeMenu() }
+      return
+    }
+    if (target.matches('button') && this.keyboard && (key === ' ' || key === 'enter')) return
+    if (this.menu && (key === 'arrowdown' || key === 'arrowup')) {
+      e.preventDefault()
+      this.keyboard = true
+      const choices = [...this.panel.querySelectorAll<HTMLElement>('button,select')]
+      const i = choices.indexOf(target)
+      choices[(i + (key === 'arrowup' ? -1 : 1) + choices.length) % choices.length]?.focus()
+      return
+    }
+    if (target.matches('input[type="range"]') && this.keyboard) {
+      if (target === this.volume && key.startsWith('arrow')) return
+      if (target === this.seek && ['arrowup','arrowdown'].includes(key)) {
+        e.preventDefault()
+        this.skip(key === 'arrowup' ? 10 : -10)
+        return
+      }
+    }
+    switch (key) {
+      case ' ': case 'k': case 'enter': if (!e.repeat) this.toggle(); break
+      case 'arrowleft': case 'j': this.skip(-10); break
+      case 'arrowright': case 'l': this.skip(10); break
+      case 'arrowup': case 'arrowdown':
+        this.video.volume = clamp(this.video.volume + (key === 'arrowup' ? .05 : -.05),0,1)
+        this.video.muted = !this.video.volume
+        this.flash(this.video.muted ? 'mute' : 'speaker', Math.round(this.video.volume * 100) + '%')
+        break
+      case 'm': this.mute(); break
+      case 'f': void this.fullscreen(); break
+      case 'p': void this.pip(); break
+      case 'c': this.setCaptions(!this.cc || (!this.track && !this.downloading)); break
+      case 'a': this.keyboard = true; this.openMenu('audio'); break
+      case 'q': this.keyboard = true; this.openMenu('quality'); break
+      case 'n': this.do('next'); break
+      case 'e': this.keyboard = true; this.openMenu('episodes'); break
+      case '?': this.keyboard = true; this.openMenu('keys'); break
+      case 'home': this.to(0); break
+      case 'end': this.to(this.video.duration); break
+      default:
+        if (/^[0-9]$/.test(key)) this.to(Number(key) / 10 * this.video.duration)
+        else return
+    }
+    e.preventDefault()
+    this.wake()
+  }
+
+  private wake() {
+    this.host.classList.remove('quiet')
+    clearTimeout(this.hideTimer)
+    if (!this.video.paused && !this.menu && !this.scrubbing && !this.hover && !this.keyboard)
+      this.hideTimer = window.setTimeout(() => this.hide(), 2400)
+  }
+  private hide() {
+    if (!this.video.paused && !this.menu && !this.scrubbing) this.host.classList.add('quiet')
+  }
+  private buffer(show = true) {
+    clearTimeout(this.spinnerTimer)
+    const spinner = this.el('.buffering')
+    if (show) this.spinnerTimer = window.setTimeout(() => {
+      if (this.video.readyState < 3 && !this.video.error && !this.scrubbing) spinner.hidden = false
+    },360)
+    else spinner.hidden = true
+  }
+  private error() {
+    this.buffer(false)
+    this.closeMenu()
+    this.host.classList.remove('quiet')
+    this.host.classList.add('unavailable')
+    this.el('.error').hidden = false
+    this.el('.error p').textContent = this.title.local
+      ? 'The file may be damaged or use an unsupported codec. Try an H.264 MP4 or a WebM file.'
+      : this.streaming?.streams.length ? 'These servers couldn’t play the video. Retry or choose a server.'
+        : 'No playable streams were found. Check your connection or try again later.'
+    const servers = this.host.querySelector<HTMLElement>('[data-do="servers"]')
+    if (servers) servers.hidden = !this.streaming?.streams.length
+  }
+  private flash(glyph: Icon, text = '') {
+    const el = this.el('.feedback')
+    el.hidden = false
+    el.innerHTML = icon(glyph) + text
+    clearTimeout(this.flashTimer)
+    this.flashTimer = window.setTimeout(() => { el.hidden = true },400)
+  }
+  private notice(text: string) {
+    const el = this.el('.notice')
+    el.textContent = text
+    el.hidden = false
+    clearTimeout(this.noticeTimer)
+    this.noticeTimer = window.setTimeout(() => { el.hidden = true },2300)
+  }
+  private unload() {
+    this.remember()
+    this.hidePreview()
+    this.abort.abort()
+    this.cancelSubtitle()
+    for (const c of this.tracks) if (c.temporary) void api.releaseCaption(c)
+    this.streaming?.destroy()
+    this.streaming = undefined
+    for (const timer of [this.hideTimer,this.spinnerTimer,this.flashTimer,this.noticeTimer,this.captionTimer]) clearTimeout(timer)
+    if (document.pictureInPictureElement === this.video) void document.exitPictureInPicture().catch(() => {})
+    this.video.pause()
+    this.video.removeAttribute('src')
+    this.video.load()
+    if (this.objectURL) URL.revokeObjectURL(this.objectURL)
+    this.objectURL = undefined
+  }
+  destroy() {
+    this.unload()
+    desktop?.removeEventListener('message',this.windowChanged)
+    desktop?.postMessage('vesper:leave')
+    if (this.restoreFullscreen && document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    this.host.close()
+    this.host.replaceChildren()
+  }
+}

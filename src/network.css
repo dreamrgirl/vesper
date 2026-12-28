@@ -1,0 +1,89 @@
+/* Variable-length titles and live artwork. */
+.feature-copy h1 {
+  font-size:clamp(43px,5.1vw,104px);
+  font-weight:900;
+  letter-spacing:-.05em;
+  line-height:.99;
+  text-wrap:balance;
+  overflow-wrap:anywhere;
+  text-shadow:0 2px 20px #0007;
+}
+.feature-copy h1.long { font-size:clamp(34px,3.8vw,82px) }
+.feature-copy h1, .feature .summary {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:3;
+  overflow:hidden;
+  padding-bottom:.07em;
+}
+.feature .meta, .info-line .meta { min-width:0; max-width:100%; overflow:hidden; flex-wrap:wrap; row-gap:5px }
+.meta span { max-width:100%; white-space:normal }
+.tile-play > svg { width:25%; height:25%; opacity:.52 }
+.tile-label {
+  display:flex;
+  align-items:flex-end;
+  inset:0;
+  font-size:clamp(15px,1.34vw,30px);
+  letter-spacing:-.02em;
+  font-weight:800;
+  line-height:1.12;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  padding: 7% 7% 6%;
+  text-wrap:balance;
+  background:linear-gradient(0deg,#000d,transparent 71%);
+  transition:opacity .18s;
+}
+.tile.poster .tile-play:has(img) .tile-label { display:none }
+.tiles .cover { aspect-ratio:2/3 }
+.grid-title { padding-top:.54em; font-size:clamp(14px,1.15vw,20px); font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tiles { grid-template-columns:repeat(auto-fill,minmax(clamp(160px,13vw,300px),1fr)); row-gap:24px }
+.tile:focus-within .tile-label { opacity:0 }
+@media (hover:hover) and (pointer:fine) {
+  .tile:hover .tile-label { opacity:0 }
+}
+@media (hover:none), (pointer:coarse) {
+  .tile-label { padding-right:42px }
+}
+#browse { min-height:calc(100svh - 110px) }
+.empty-home { padding:calc(var(--top) + 4vw) var(--gutter) 5vw; min-height:45svh; display:grid; place-items:center }
+.catalogue-status { display:flex; gap:14px; align-items:center; flex-direction:column; text-align:center; padding:36px 0; color:#ccc }
+.catalogue-status h2 { color:white; font-size:clamp(22px,3vw,38px) }
+.catalogue-status p { max-width:64ch; overflow-wrap:anywhere }
+.catalogue-status .cta { font-size:15px; margin-top:6px; flex-wrap:wrap; justify-content:center }
+.more { margin:34px auto 0; display:flex }
+.loader { width:26px; height:26px; border:3px solid #ffffff20; border-top-color:#f21225; border-radius:50%; animation:loading-titles .85s linear infinite }
+@keyframes loading-titles { to { transform:rotate(360deg) } }
+.season-status { color:#ccc; font-size:15px; padding:22px; display:block; text-align:center; margin:auto }
+footer {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:12px 28px;
+  color:#9e9e9e;
+  font-size:12px;
+  padding:26px var(--gutter) 40px;
+}
+footer button { font-size:14px; color:#ddd; text-decoration:underline; text-underline-offset:4px; min-height:36px }
+#connection { width:min(460px,94vw); max-width:94vw; padding:clamp(18px,3vw,32px); border-radius:10px }
+#connection form { display:flex; flex-direction:column; gap:12px }
+#connection h2 { margin-bottom:10px }
+#connection input { background:#242424; color:white; padding:12px; border:1px solid #666; border-radius:4px; font-size:16px; width:100% }
+#connection p { font-size:14px; color:#bbb; line-height:1.45 }
+#connection #config-error { color:#ff9696 }
+#connection .cta { font-size:15px; margin-top:10px; flex-wrap:wrap }
+#connection .action { padding-inline:1em }
+@media(max-width:660px) {
+  .feature .summary { display:none }
+  .backdrop { object-position:center 26% }
+  .feature-copy h1 { font-size:clamp(38px,10vw,64px) }
+  .feature-copy h1.long { font-size:clamp(31px,8vw,48px) }
+  .feature .meta { justify-content:center }
+  .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:16px }
+  .tile-label { font-size:clamp(14px,3.8vw,19px) }
+}
+@media(max-height:540px) and (min-width:661px) {
+  .feature-copy h1 { font-size:clamp(32px,4vw,50px); -webkit-line-clamp:2 }
+  .feature .summary { -webkit-line-clamp:2 }
+}
+@media(prefers-reduced-motion:reduce) { .loader { animation:none } }

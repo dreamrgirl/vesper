@@ -1,0 +1,478 @@
+import './entry.css'
+import './browse.css'
+import './responsive.css'
+import './player.css'
+import './network.css'
+import * as api from './api.ts'
+import { titleKey, type Title, type LocalTitle, type RemoteTitle, type Episode } from './catalog.ts'
+import { inProgress, resumeEpisode, forget, storedCards, toggleList, inList } from './history.ts'
+import { logo, icon } from './icons.ts'
+import { rail, hero, tile, detail, listButton, episodeRows } from './views.ts'
+import { esc, required } from './utils.ts'
+import { importFiles, isSubtitle, thumbnail, videoTypes } from './local.ts'
+import { entrance } from './entrance.ts'
+import { Player } from './player.ts'
+
+const header = required('#header')
+const browse = required('#browse')
+const details = required<HTMLDialogElement>('#details')
+const screen = required<HTMLDialogElement>('#player')
+const search = required('#search')
+const query = required<HTMLInputElement>('#query')
+const files = required<HTMLInputElement>('#files')
+const clear = required<HTMLButtonElement>('#clear')
+const find = required<HTMLButtonElement>('#find')
+const open = required<HTMLButtonElement>('#open')
+const dropzone = required('.dropzone')
+const toast = required('#toast')
+const local: LocalTitle[] = []
+const names = { home: 'Home', series: 'Series', movies: 'Movies', list: 'My List' }
+type Page = keyof typeof names
+let page: Page = 'home'
+let active: Title | undefined
+let player: Player | undefined
+let noticeTimer = 0
+let hasEntered = false
+let dragged = 0
+let opener: HTMLElement | null = null
+
+required('.brand').innerHTML = logo
+find.innerHTML = icon('search')
+open.insertAdjacentHTML('afterbegin', icon('folder'))
+clear.innerHTML = icon('close')
+files.accept = videoTypes + ',.srt,.vtt'
+const known = new Map<string,RemoteTitle>(storedCards().map(t => [titleKey(t),t]))
+const lookup = (id?: string) => id ? known.get(id) ?? local.find(t => titleKey(t) === id) : undefined
+const connection = required<HTMLDialogElement>('#connection')
+const endpoint = required<HTMLInputElement>('#api-url')
+const settingsError = required('#config-error')
+function settings() {
+  endpoint.value = api.apiBase
+  settingsError.hidden = true
+  connection.showModal()
+  endpoint.select()
+}
+required('#configure').addEventListener('click',settings)
+required('#cancel-settings').addEventListener('click',() => connection.close())
+required('form',connection).addEventListener('submit',e => {
+  e.preventDefault()
+  try { api.setBase(endpoint.value); location.reload() }
+  catch {
+    settingsError.textContent = 'Check the HTTP or HTTPS address and allow local storage.'
+    settingsError.hidden = false
+  }
+})
+// Retain the title text if an image is missing or the TMDB CDN is unreachable.
+document.addEventListener('error',e => {
+  if (e.target instanceof HTMLImageElement) e.target.remove()
+},true)
+
+function canonical(t: RemoteTitle) {
+  const key = titleKey(t)
+  const old = known.get(key)
+  if (old?.detailed) return old
+  if (old) {
+    for (const [name,value] of Object.entries(t)) if (value !== undefined && value !== '') Object.assign(old,{[name]:value})
+    return old
+  }
+  known.set(key,t)
+  return t
+}
+let feature: RemoteTitle | undefined
+let rows: api.Shelf[] = []
+let homeState: 'loading' | 'ready' | 'error' = 'loading'
+let listState: 'loading' | 'ready' | 'error' = 'ready'
+let homeRequest = new AbortController()
+let listRequest = new AbortController()
+let infoRequest = new AbortController()
+let results: RemoteTitle[] = []
+let pageNumber = 0, pages = 0, searchTimer = 0
+let playFirst = false
+
+async function loadHome() {
+  homeRequest.abort()
+  homeRequest = new AbortController()
+  const {signal} = homeRequest
+  homeState = 'loading'
+  if (page === 'home' && !query.value.trim()) render(true)
+  try {
+    const response = await api.home(signal)
+    if (signal.aborted) return
+    feature = canonical(response.hero)
+    rows = response.rows.map(r => ({title:r.title,items:r.items.map(canonical)}))
+    homeState = 'ready'
+  } catch {
+    if (signal.aborted) return
+    homeState = 'error'
+  }
+  if (page === 'home' && !query.value.trim()) render(true)
+}
+
+function loadPage(more = false, debounce = false) {
+  clearTimeout(searchTimer)
+  listRequest.abort()
+  listRequest = new AbortController()
+  const {signal} = listRequest
+  const term = query.value.trim()
+  playFirst = false
+  if (!more) { results = []; pageNumber = pages = 0 }
+  if (!term && (page === 'home' || page === 'list')) {
+    listState = 'ready'
+    render()
+    return
+  }
+  const type = page === 'movies' ? 'movie' : 'tv'
+  listState = 'loading'
+  render(more)
+  async function fetchPage() {
+    try {
+      const response = term
+        ? { items:await api.search(term,signal), page:1, pages:1 }
+        : await api.browse(type,pageNumber+1,signal)
+      if (signal.aborted) return
+      const merged = new Map(results.map(t => [titleKey(t),t]))
+      for (const item of response.items) merged.set(titleKey(item),canonical(item))
+      results = [...merged.values()]
+      pages = response.pages
+      pageNumber = response.page
+      listState = 'ready'
+    } catch {
+      if (signal.aborted) return
+      listState = 'error'
+    }
+    render(more)
+    if (playFirst && !player && !details.open && !connection.open) browse.querySelector<HTMLButtonElement>('.tile-play')?.click()
+    playFirst = false
+  }
+  if (debounce) searchTimer = window.setTimeout(fetchPage,220)
+  else void fetchPage()
+}
+
+function status(state: typeof listState) {
+  if (state === 'loading') return '<div role="status" class="catalogue-status"><span class="loader"></span>Loading titles…</div>'
+  if (state === 'error') return `<div class="catalogue-status" role="alert">
+    <h2>Can’t load titles</h2><p>Check that the API is running at ${esc(api.apiBase)}.</p>
+    <div class="cta"><button class="action primary" data-action="retry">Retry</button>
+    <button class="action secondary" data-action="settings">Connection settings</button></div></div>`
+  return ''
+}
+
+function notify(message: string) {
+  toast.hidden = false
+  toast.textContent = message
+  clearTimeout(noticeTimer)
+  noticeTimer = window.setTimeout(() => { toast.hidden = true }, 2900)
+}
+
+function syncRail(track: HTMLElement) {
+  const root = track.parentElement!
+  required('.prev', root).hidden = track.scrollLeft < 2
+  required('.next', root).hidden = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2
+}
+const resize = new ResizeObserver(entries => entries.forEach(e => syncRail(e.target as HTMLElement)))
+
+function render(keep = false) {
+  const scrolls = new Map<string | null,number>()
+  if (keep) browse.querySelectorAll<HTMLElement>('.rail').forEach(r =>
+    scrolls.set(r.closest('section')!.getAttribute('aria-label'), r.scrollLeft))
+  resize.disconnect()
+  const term = query.value.trim().toLowerCase()
+  const titles = [...local,...known.values()]
+  const isHome = page === 'home' && !term
+  header.classList.toggle('flat', !isHome || !feature)
+  document.title = term ? 'Search · Vesper' : isHome ? 'Vesper' : names[page] + ' · Vesper'
+  header.querySelectorAll<HTMLButtonElement>('nav button').forEach(button => {
+    if (!term && button.dataset.page === page) button.setAttribute('aria-current','page')
+    else button.removeAttribute('aria-current')
+  })
+  if (isHome) {
+    const ongoing = titles.filter(inProgress).sort((a,b) => inProgress(b).updated - inProgress(a).updated)
+    browse.innerHTML = (feature ? hero(feature) : '<section class="empty-home">' + status(homeState) + '</section>') +
+      '<div class="shelves">' + rail('Continue Watching',ongoing,true) + rail('On This Device',local) +
+      rows.map(row => rail(row.title,row.items)).join('') + '</div>'
+    browse.querySelectorAll<HTMLElement>('.rail').forEach(track => {
+      track.scrollLeft = scrolls.get(track.closest('section')!.getAttribute('aria-label')) ?? 0
+      track.addEventListener('scroll', () => syncRail(track), { passive: true })
+      resize.observe(track)
+    })
+  } else {
+    const myList = page === 'list' && !term
+    const own = local.filter(t => term
+      ? [t.title,...t.episodes?.map(ep => ep.title) ?? []].join(' ').toLowerCase().includes(term)
+      : t.type === (page === 'movies' ? 'movie' : 'tv'))
+    const filtered = myList ? titles.filter(inList) : [...own,...results]
+    const heading = term ? 'Search results for “' + esc(query.value.trim()) + '”' : names[page]
+    const empty = myList
+      ? '<h2>Your list is empty</h2><p>Use the + button on a title to save it here.</p><button class="action primary" data-page="home">Browse titles</button>'
+      : '<h2>No matches</h2><p>Try a different title.</p>'
+    const grid = filtered.length ? '<div class="tiles">' + filtered.map(t => tile(t,false,true)).join('') + '</div>'
+      : listState === 'ready' ? '<div class="empty">' + empty + '</div>' : ''
+    const more = !myList && listState === 'ready' && pageNumber < pages
+      ? '<button class="action secondary more" data-action="more">Load more</button>' : ''
+    browse.innerHTML = `<section class="collection"><h1>${heading}</h1>${grid}${status(listState)}${more}</section>`
+  }
+  if (!keep) window.scrollTo(0,0)
+}
+
+function showSearch(visible: boolean) {
+  search.classList.toggle('expanded',visible)
+  clear.hidden = query.hidden = !visible
+  find.setAttribute('aria-expanded', String(visible))
+  if (visible) { query.focus(); query.select() }
+  else query.value = ''
+}
+function navigate(to: Page) {
+  showSearch(false)
+  if (page !== to) history.pushState({page:to},'', '#' + to)
+  page = to
+  loadPage()
+}
+
+function rememberOverlay() {
+  if (!player && !details.open) {
+    opener = document.activeElement as HTMLElement
+    history.pushState({page, overlay:true},'')
+  }
+}
+function closeOverlay() {
+  if (history.state?.overlay) history.back()
+  else dismiss()
+}
+function dismiss() {
+  infoRequest.abort()
+  const wasPlaying = !!player
+  const source = opener?.closest<HTMLElement>('[data-id]')?.dataset.id
+  const action = opener?.dataset?.action
+  player?.destroy()
+  player = undefined
+  details.close()
+  details.innerHTML = ''
+  if (wasPlaying) render(true)
+  active = undefined
+  if (opener && !opener.isConnected && source) {
+    opener = [...browse.querySelectorAll<HTMLElement>('[data-id]')].find(el => el.dataset.id === source)
+      ?.querySelector<HTMLElement>('[data-action="' + action + '"]') ?? null
+  }
+  opener?.focus({preventScroll:true})
+  opener = null
+}
+function start(t: Title, ep?: Episode, restart = false) {
+  rememberOverlay()
+  active = t
+  infoRequest.abort()
+  details.close()
+  details.innerHTML = ''
+  if (!player) player = new Player(screen, closeOverlay, () => files.click())
+  player.open(t, ep ?? resumeEpisode(t), restart)
+}
+function info(t: Title) {
+  rememberOverlay()
+  active = t
+  infoRequest.abort()
+  infoRequest = new AbortController()
+  const {signal} = infoRequest
+  details.innerHTML = detail(t)
+  details.showModal()
+  details.scrollTop = 0
+  if (t.local) return
+  void (async () => {
+    try { await api.details(t,signal) } catch { /* A sparse title can still resolve. */ }
+    if (signal.aborted) return
+    const focused = (document.activeElement as HTMLElement)?.dataset.action
+    details.innerHTML = detail(t)
+    if (focused) details.querySelector<HTMLButtonElement>('[data-action="' + focused + '"]')?.focus({preventScroll:true})
+    const ep = resumeEpisode(t)
+    if (ep) void showSeason(t,ep.season)
+  })()
+}
+async function showSeason(t: Title,n: number) {
+  const {signal} = infoRequest
+  const target = required('.ep-rows',details)
+  target.innerHTML = episodeRows(t,n)
+  if (t.local) return
+  target.dataset.season = String(n)
+  try {
+    await api.season(t,n,signal)
+    if (!signal.aborted && target.dataset.season === String(n)) target.innerHTML = episodeRows(t,n)
+  } catch {
+    if (!signal.aborted && target.dataset.season === String(n)) target.innerHTML =
+      '<button class="season-status" data-action="retry-season" data-season="' + n + '">Couldn’t load episodes. Retry</button>'
+  }
+}
+function click(e: MouseEvent) {
+  const button = (e.target as Element).closest<HTMLButtonElement>('button')
+  if (!button) return
+  if (button.dataset.page) return navigate(button.dataset.page as Page)
+  const { action, season, number } = button.dataset
+  if (action === 'close') return closeOverlay()
+  if (action === 'settings') return settings()
+  if (action === 'retry') {
+    if (page === 'home' && !query.value.trim()) void loadHome()
+    else loadPage(pageNumber > 0)
+    return
+  }
+  if (action === 'more') return loadPage(true)
+  if (action === 'retry-season' && active) return void showSeason(active,Number(season))
+  if (action === 'prev' || action === 'next') {
+    const rail = required('.rail',button.parentElement!)
+    const step = required('.tile', rail).offsetWidth + parseFloat(getComputedStyle(rail).columnGap)
+    const count = Math.max(1, Math.floor((rail.clientWidth - 2 * button.offsetWidth) / step + .1))
+    rail.scrollBy({ left: (action === 'prev' ? -1 : 1) * step * count,
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    return
+  }
+  const t = lookup(button.closest<HTMLElement>('[data-id]')?.dataset.id)
+  if (!t) return
+  switch (action) {
+    case 'info': info(t); break
+    case 'play': start(t); break
+    case 'restart': start(t, undefined, true); break
+    case 'episode': start(t, t.episodes?.find(ep => ep.season === Number(season) && ep.number === Number(number))); break
+    case 'forget':
+      forget(t)
+      render(true)
+      if (details.open) closeOverlay()
+      notify('Removed from Continue Watching')
+      break
+    case 'save': {
+      const added = toggleList(t)
+      for (const parent of document.querySelectorAll<HTMLElement>('[data-id]')) {
+        if (parent.dataset.id !== titleKey(t)) continue
+        const old = parent.querySelector<HTMLButtonElement>('[data-action="save"]')
+        if (!old) continue
+        const focused = document.activeElement === old
+        old.outerHTML = listButton(t)
+        if (focused) parent.querySelector<HTMLButtonElement>('[data-action="save"]')?.focus({preventScroll:true})
+      }
+      if (page === 'list' && !query.value.trim()) render(true)
+      if (!details.open) notify(added ? 'Added to My List' : 'Removed from My List')
+      break
+    }
+  }
+}
+for (const host of [header, browse, details]) host.addEventListener('click',click)
+details.addEventListener('change', e => {
+  if ((e.target as Element).matches('select') && active) {
+    void showSeason(active,Number((e.target as HTMLSelectElement).value))
+  }
+})
+details.addEventListener('cancel', e => { e.preventDefault(); closeOverlay() })
+details.addEventListener('click', e => {
+  if (e.target === details) closeOverlay()
+})
+
+find.addEventListener('click', () => showSearch(true))
+clear.addEventListener('click', () => { showSearch(false); loadPage(); find.focus() })
+query.addEventListener('input', () => loadPage(false,true))
+query.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && query.value.trim()) {
+    if (listState === 'loading') playFirst = true
+    else browse.querySelector<HTMLButtonElement>('.tile-play')?.click()
+  }
+})
+header.addEventListener('focusout', () => {
+  requestAnimationFrame(() => {
+    if (!query.value && !search.contains(document.activeElement)) showSearch(false)
+  })
+})
+const enter = entrance(() => {
+  hasEntered = true
+  if (document.activeElement === document.body) browse.querySelector<HTMLButtonElement>('.primary')?.focus({preventScroll:true})
+})
+document.addEventListener('keydown', event => {
+  if (!hasEntered || event.defaultPrevented || connection.open) return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
+    event.preventDefault()
+    files.click()
+    return
+  }
+  if (player || details.open) return
+  if (event.key === 'Escape' && !query.hidden) {
+    event.preventDefault()
+    clear.click()
+    return
+  }
+  if (event.target === query || event.metaKey || event.altKey || event.ctrlKey) return
+  if (event.key === '/') {
+    event.preventDefault()
+    showSearch(true)
+    return
+  }
+  const card = (event.target as Element)?.closest('.tile')
+  if (card && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    event.preventDefault()
+    const next = event.key === 'ArrowLeft' ? card.previousElementSibling : card.nextElementSibling
+    next?.querySelector<HTMLButtonElement>('.tile-play')?.focus()
+  }
+})
+
+window.addEventListener('scroll', () => header.classList.toggle('scrolled', scrollY > 22), {passive:true})
+window.addEventListener('popstate', () => {
+  if (player || details.open) {
+    dismiss()
+    if (history.state?.page !== page) history.replaceState({page},'', '#' + page)
+    return
+  }
+  if (history.state?.overlay) history.replaceState({page},'')
+  const target = history.state?.page
+  if (target && Object.hasOwn(names,target) && target !== page) {
+    page = target
+    showSearch(false)
+    loadPage()
+  }
+})
+
+// Thumbnail extraction is serial, so a whole season never starts many decoders at once.
+let pending = Promise.resolve()
+function loadLocal(chosen: File[]) {
+  if (!chosen.length) return
+  if (chosen.every(isSubtitle)) {
+    if (player) void player.addSubtitles(chosen[0])
+    else notify('Open a video first, or select the video and subtitles together.')
+    return
+  }
+  const { first, added, count } = importFiles(chosen, local)
+  if (!first) { notify('Choose a video file to play.'); return }
+  if (!player && !details.open) navigate('home')
+  else {
+    showSearch(false)
+    page = 'home'
+    loadPage()
+  }
+  const [title] = added
+  if (added.length === 1) start(title, count === 1 ? first.ep : resumeEpisode(title))
+  else {
+    if (player || details.open) closeOverlay()
+    notify(added.length + ' titles opened')
+  }
+  for (const t of added) pending = pending.then(async () => {
+    if (t.thumbnail) return
+    t.thumbnail = await thumbnail((t.file || t.episodes?.[0].file)!)
+    if (t.thumbnail && !player && !details.open) render(true)
+  }).catch(() => {})
+}
+open.addEventListener('click', () => files.click())
+files.addEventListener('change', () => { loadLocal(Array.from(files.files ?? [])); files.value = '' })
+window.addEventListener('dragenter', e => {
+  if (!e.dataTransfer?.types.includes('Files')) return
+  dragged++
+  if (!player && !details.open) dropzone.hidden = false
+})
+window.addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() })
+window.addEventListener('dragleave', () => {
+  dragged = Math.max(0,dragged-1)
+  if (!dragged) dropzone.hidden = true
+})
+window.addEventListener('drop', e => {
+  e.preventDefault()
+  dragged = 0
+  dropzone.hidden = true
+  if (!hasEntered) enter()
+  loadLocal(Array.from(e.dataTransfer?.files ?? []))
+})
+
+const path = location.hash.slice(1)
+if (Object.hasOwn(names,path)) page = path as Page
+history.replaceState({page},'')
+if (page !== 'home') loadPage()
+void loadHome()

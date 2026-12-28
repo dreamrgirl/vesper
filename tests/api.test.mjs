@@ -1,0 +1,45 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {apiBase,normalizeBase,mediaUrl,parseTitle,resolution,captionLabel} from '../src/api.ts'
+import {titleKey,firstEpisode,nextEpisode,seasons,tmdb} from '../src/catalog.ts'
+
+test('API base strips trailing slashes and rejects unsafe schemes and credentials',()=>{
+  assert.equal(normalizeBase(' https://example.test/v2/// '),'https://example.test/v2')
+  for(const value of ['bad','file:///tmp','https://a:b@example.test','javascript:alert(1)','https://example.test/?token=value'])
+    assert.throws(()=>normalizeBase(value))
+  assert.equal(mediaUrl('/api/proxy?url=x%2By&o=abc'),apiBase+'/api/proxy?url=x%2By&o=abc')
+  assert.equal(mediaUrl('https://example.test/dash/file.mpd'),'https://example.test/dash/file.mpd')
+  for(const value of ['data:abc','//evil.invalid/',null,'javascript:something','file:///tmp']) assert.equal(mediaUrl(value),'')
+})
+
+test('the resolver uses only play_url and merged caption URLs, including opaque paths',()=>{
+  const source=resolution({streams:[
+    {url:'https://invalid.invalid/missing'},
+    {kind:'file',play_url:'javascript:bad'},
+    {kind:'hls',play_url:'/api/proxy?url=x',original:true,provider:'vidrock',height:720,server:'North'},
+    {kind:'dash',play_url:'/dash/123/index.mpd',quality:'480p',original:false,language:'Hindi'},
+  ],captions:[
+    {raw:'https://invalid.invalid/raw',language:'English'},
+    {url:'/api/sub?url=x',language:'English',source:'vidlink',default:true},
+    {url:'/api/sub?url=y',language:'English',source:'vidrock'}
+  ],partial:true})
+  assert.equal(source.partial,true)
+  assert.deepEqual(source.streams.map(s=>[s.kind,s.height,s.original]),[['hls',720,true],['dash',480,false]])
+  assert.equal(source.streams[1].play_url,apiBase+'/dash/123/index.mpd')
+  assert.deepEqual(source.captions.map(captionLabel),['English · VidLink','English · VidRock'])
+  assert(!JSON.stringify(source).includes('invalid.invalid'))
+})
+
+test('type and numeric TMDB id identify catalogue records, sparse seasons support direct play and Next',()=>{
+  assert.equal(parseTitle({type:'person', id:12,title:'Name'}),undefined)
+  assert.equal(parseTitle({type:'tv',id:'fiction',title:'Slug'}),undefined)
+  const title=parseTitle({type:'tv',id:'550',title:'Series',seasons:[{n:2,episodes:3},{n:0,episodes:1},{n:5,episodes:4}]})
+  assert.equal(title.id,550)
+  assert.equal(titleKey(title),'tv:550')
+  assert.deepEqual(seasons(title),[0,2,5])
+  assert.equal(firstEpisode(title).season,2)
+  assert.equal(nextEpisode(title,{season:2,number:3}).season,5)
+  assert.equal(nextEpisode(title,{season:5,number:4}),undefined)
+  assert.equal(tmdb('/123.jpg','w1280'),'https://image.tmdb.org/t/p/w1280/123.jpg')
+  assert.equal(tmdb('//unexpected.invalid/123.jpg','w1280'),'')
+})

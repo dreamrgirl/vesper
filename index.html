@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#050505">
+    <meta name="color-scheme" content="dark">
+    <title>Vesper</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='7' width='32' height='32' fill='%23050505'/%3E%3Cpath d='M5 5h7l4 16 4-16h7l-7 23h-8z' fill='%23ed1020'/%3E%3C/svg%3E">
+  </head>
+  <body class="starting" style="margin:0;background:#090909">
+    <div id="entrance">
+      <div class="entry-brand" aria-label="Vesper"></div>
+      <div class="aura"></div>
+      <canvas aria-hidden="true" id="light"></canvas>
+      <button id="enter" type="button"><span>Ready to watch</span></button>
+    </div>
+    <div id="app" inert>
+      <header id="header">
+        <button class="brand" data-page="home" aria-label="Vesper home"></button>
+        <nav aria-label="Main">
+          <button data-page="home" aria-current="page">Home</button>
+          <button data-page="series">Series</button>
+          <button data-page="movies">Movies</button>
+          <button data-page="list">My List</button>
+        </nav>
+        <div class="actions">
+          <div id="search">
+            <button id="find" class="icon-button" aria-label="Search" aria-expanded="false" aria-controls="query" title="Search (/)"></button>
+            <input type="search" id="query" placeholder="Movies and series" hidden autocomplete="off" aria-label="Search movies and series" spellcheck="false">
+            <button id="clear" class="icon-button" aria-label="Close search" hidden></button>
+          </div>
+          <button id="open" class="open-file" aria-label="Open local video files" title="Open local video files (Ctrl+O)"><span>Open file</span></button>
+        </div>
+      </header>
+      <main id="browse"></main>
+      <footer>
+        <button id="configure">Connection settings</button>
+        <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+      </footer>
+    </div>
+    <dialog id="connection" aria-labelledby="connection-heading">
+      <form>
+        <h2 id="connection-heading">Connection settings</h2>
+        <label for="api-url">API base URL</label>
+        <input id="api-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://localhost:8787">
+        <p>Use a server you trust. Leave blank to restore the default.</p>
+        <p id="config-error" role="alert" hidden></p>
+        <div class="cta">
+          <button type="submit" class="action primary">Save and reload</button>
+          <button type="button" class="action secondary" id="cancel-settings">Cancel</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="details" aria-labelledby="info-title"></dialog>
+    <dialog id="player" aria-label="Video player"></dialog>
+    <input hidden id="files" type="file" multiple>
+    <div class="dropzone" hidden>Drop videos or subtitles here</div>
+    <div id="toast" role="status" hidden></div>
+    <noscript>Enable JavaScript to open the Vesper player.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

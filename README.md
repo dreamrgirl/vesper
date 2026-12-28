@@ -1,0 +1,79 @@
+# Vesper
+
+The website is the static client in `src/` (built to `dist/`); the streaming API lives in
+`server/` and runs on Node 22+.
+
+```bash
+npm ci && npm run build:web        # site  -> dist/
+cd server && npm ci && npm start   # api   -> http://localhost:8787 (serves dist/ too)
+```
+
+`server/` needs outbound network. `playwright-core` + a local Chrome/Edge are optional:
+they only add the VidCore 1080p/4K filler for titles the other providers cap below 1920px
+(without a browser `/api/health` reports `gapFiller.available: false` and everything else
+works).
+
+Hosting: `.github/workflows/pages.yml` publishes `dist/` to GitHub Pages; set the repo
+variable `API_BASE_URL` to the public API origin before the build. `render.yaml` deploys
+`server/` as a free Render web service (health check `/api/health`).
+
+
+A streaming and local video player for Windows and the browser. Both clients use the same catalogue, controls and subtitles. Click **Ready to watch**, then click a title to play or resume it.
+
+## Start watching
+
+- **Windows x64** — Run [Vesper.exe](release/Vesper.exe) with [WebView2Loader.dll](release/WebView2Loader.dll) beside it. To move both files to another PC, extract the [Windows ZIP](release/Vesper-Windows-x64.zip) first. The unsigned Rust app uses the installed Microsoft Edge WebView2 runtime.
+- **Browser** — Open [Vesper.html](release/Vesper.html) in current Chrome or Edge. It contains the interface, font and both playback engines. No local web server is required for this file.
+
+The catalogue and streaming service must be running separately. The default address is `http://localhost:8787` on the device where Vesper runs. The client does not start, install or modify that service. If it is unavailable, use **Retry**, choose **Connection settings**, or open a local file. A browser may ask for permission to connect to the local network.
+
+**Connection settings** is also at the bottom of each catalogue page. Enter a trusted HTTP or HTTPS base URL without the `/api` suffix. A path prefix is supported. Save to reload. Clear the field to restore the build default. Browser and desktop settings are separate. For a hosted build, set `VITE_API_BASE_URL` before building. The runtime setting takes precedence.
+
+## Watch and switch
+
+The [Home screen](docs/screens/home.jpg), [Series page](docs/screens/series.jpg), [episode picker](docs/screens/details.jpg) and [mobile view](docs/screens/mobile-home.jpg) show metadata from the live API. The [server](docs/screens/desktop-audio.png), [quality](docs/screens/desktop-quality.png) and [subtitle](docs/screens/desktop-subtitles.png) controls are shown with a synthetic test stream.
+
+- **Home**, **Movies**, **Series** and **Search** use the configured service. Browse pages support **Load more**. The film and series databases can use the same numeric TMDB id without sharing watch progress. Saved cards stay in My List and Continue Watching even when they leave the Home feed.
+- **Play** starts the first ranked source. **More Info** shows details and the episode picker. **Next episode** crosses seasons. Turn on autoplay in **Episodes** if you want it. Autoplay starts off.
+- **Audio & servers** lists languages, original or dubbed audio when known, server names and resolutions. A new episode tries to keep your selected language and server within the open series. A failed server can fall back to another with the same language first.
+- **Video quality** offers Auto, the active HLS or DASH representations and resolutions on other servers. A language label warns when a resolution requires an audio change. Switching keeps the current time, pause state, playback rate and captions. Source cuts and available resolutions can differ.
+- **Subtitles** lists tracks by language and provider. Choose one or load a local SRT or WebVTT file. The player keeps the selected language and provider for the next episode when available. Text is bold white with a dark edge. Use the size controls and shift timing in 0.25-second steps. Select the timing value to reset.
+- **Open file** or drag a movie or several episodes onto the app. Select files named like `Harbour.S01E02.Low.Tide.mp4` or `Harbour.1x03.webm` to group them. Select matching subtitles with each file, for example `Harbour.S01E02.Low.Tide.en.srt`. Subtitle files up to 10 MiB in UTF-8 or BOM-marked UTF-16 are supported.
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Enter or Space | Enter Vesper, play or pause |
+| Ctrl+O | Choose files |
+| / | Search |
+| Left / Right or J / L | Skip 10 seconds |
+| Up / Down or M | Adjust volume or mute |
+| A / Q | Audio and servers / Video quality |
+| C | Toggle captions or open the subtitle controls |
+| E / N | Episodes / Next episode |
+| F or double-click | Fullscreen |
+| P | Picture in picture, when available |
+| 0–9, Home, End | Jump to a fraction, the beginning or the end |
+| ? | Show player shortcuts |
+| Esc | Close a menu, exit fullscreen or go back |
+
+## Data and compatibility
+
+The configured server receives browse, search, title, episode, resolve and caption requests. Artwork loads from TMDB. Playback uses the returned `play_url` and caption `url`. Signed stream and subtitle URLs are kept in memory. Vesper stores preferences, minimal saved-card metadata and typed playback positions locally. Local videos and subtitles are never uploaded. Reopen local files after restarting to use saved positions. Private browsing or disabled local storage can limit persistence.
+
+Available sources, subtitles and stream formats depend on your backend and the codecs available on the device. The client handles HLS, DASH and direct browser-playable files. Some browsers may require a second Play gesture or omit custom captions in picture in picture.
+
+## Development
+
+Use Node.js 22.18+ or 24+, npm and a current browser. The test suite also uses FFmpeg. The release files do not require Node or FFmpeg.
+
+```powershell
+npm.cmd ci --ignore-scripts
+npm.cmd run build
+npm.cmd test
+```
+
+Use `npm.cmd run dev` to edit the interface. A build writes a static website to `dist` and a portable browser document to `release`. For Windows, see the [Rust build guide](desktop/README.md). The [API integration notes](API.md), [test guide](tests/README.md) and [layout research](LAYOUT.md) describe the implementation and checks.
+
+The client includes [DM Sans](public/OFL.txt), [hls.js](https://github.com/video-dev/hls.js) and [dash.js](https://github.com/Dash-Industry-Forum/dash.js). The build includes the font and engine notices. This product uses the TMDB API but is not endorsed or certified by TMDB.

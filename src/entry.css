@@ -1,0 +1,131 @@
+@font-face {
+  font-family: 'DM Sans';
+  font-style: normal;
+  font-weight: 100 1000;
+  font-display: swap;
+  src: url('/sans.woff2') format('woff2');
+}
+
+:root {
+  --base: #090909;
+  --red: #f20a22;
+  --ink: #f7f7f7;
+  --sub: #c4c4c6;
+  --gutter: clamp(26px, 4.3vw, 110px);
+  --top: clamp(66px, 5.4vw, 102px);
+  --ease-out: cubic-bezier(.23,1,.32,1);
+  --ease-in-out: cubic-bezier(.77,0,.175,1);
+  --focus: 2px solid white;
+  color-scheme: dark;
+  font: 16px 'DM Sans', Arial, sans-serif;
+  color: var(--ink);
+  background: var(--base);
+  -webkit-font-smoothing: antialiased;
+  scrollbar-color: #505052 var(--base);
+  scrollbar-width: thin;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent }
+[hidden] { display: none !important }
+::selection { color: white; background: #b80617 }
+body { min-height: 100svh; overflow-x: clip }
+h1, h2, h3, p { margin: 0 }
+input, select, button { font: inherit; color: inherit }
+input { caret-color: var(--red); accent-color: var(--red) }
+button {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+button:disabled { cursor: default }
+button, a { text-underline-offset: .17em }
+:focus-visible { outline: var(--focus); outline-offset: 4px }
+button svg { width: 1.5em; height: 1.5em; flex: none; display: block; pointer-events: none }
+.wordmark { width: clamp(99px, 7.7vw, 168px); height: auto; color: var(--red); display:block }
+.sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap }
+.starting, body:has(dialog[open]) { overflow: hidden }
+.starting #app { visibility: hidden }
+#entrance {
+  position: fixed;
+  background: #010101;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 5;
+  isolation: isolate;
+  overflow: hidden;
+}
+.entry-brand { position: absolute; top: 0; left: var(--gutter); display: flex; align-items: center; height: var(--top) }
+.aura, #light { position: absolute; pointer-events: none; width: 100%; height: 100%; inset: 0 }
+.aura {
+  background:
+    radial-gradient(ellipse min(43vw, 420px) 2px, #f643323b 0%, #a0081d3d 50%, transparent 100%),
+    radial-gradient(ellipse min(45vw, 530px) min(20vh, 175px), #be070f6e 0%, #67000640 40%, transparent 85%),
+    radial-gradient(ellipse min(65vw, 850px) min(60vh, 550px), #46000770 0%, #2100063b 48%, transparent 80%);
+  animation: breathe 6s ease-in-out infinite alternate;
+}
+@keyframes breathe { from { opacity: .72; transform: scale(.96) } to { opacity: 1; transform: scale(1.06) } }
+#light { opacity: .76 }
+#enter {
+  position: relative;
+  border-radius: 100vw;
+  isolation: isolate;
+  width: clamp(236px, 18.6vw, 326px);
+  height: clamp(66px, 5.2vw, 92px);
+  font-size: clamp(18px, 1.43vw, 24px);
+  font-weight: 650;
+  letter-spacing: -.025em;
+  background: black;
+  transition: transform .2s var(--ease-out);
+}
+#enter::before, #enter::after {
+  content: '';
+  position: absolute;
+  border-radius: inherit;
+  inset: -1.5px;
+  z-index: -1;
+}
+#enter::before {
+  background: linear-gradient(168deg, #fd1524 1%, #ff6a53 16%, #f10017 36%, #82101b 50%, #f21b19 74%, #ff9170 83%, #e90812);
+  box-shadow:
+    0 0 5px 1px #ff151eef, 0 1px 15px 2px #ff0513b0,
+    0 0 0 5px #ff0e2212, 0 0 0 10px #e9001212, 0 2px 29px 8px #ec00136b,
+    0 5px 60px 13px #b000105e, 0 0 145px 12px #ff001c32;
+  animation: illuminate 3s ease-in-out infinite alternate;
+}
+#enter::after {
+  inset: 0;
+  background: linear-gradient(180deg,#180608 0%,#070304 24%,#040303 73%,#100404 100%);
+  box-shadow: inset 0 -1px 8px #ff221724;
+}
+#enter span { display: inline-flex; align-items: center; justify-content: center; gap: .65em; position: relative }
+#enter svg { width: 1.04em; height: 1.04em }
+#enter:focus-visible { outline-offset: 10px }
+@keyframes illuminate { from { opacity: .77 } to { opacity: 1 } }
+@media (hover: hover) and (pointer: fine) {
+  #enter:hover { transform: scale(1.045) }
+  #enter:hover::before { animation: none; filter: brightness(1.3) }
+}
+#enter:active { transform: scale(.975) }
+.leaving #enter { animation: engulf .5s var(--ease-in-out) forwards }
+.leaving #enter::after { background: black; box-shadow: none }
+.leaving #enter::before { animation: none; box-shadow: 0 0 20px #fb0929a0 }
+.leaving .entry-brand, .leaving #enter span { opacity: 0; transition: opacity .12s ease }
+@keyframes engulf { from { transform: scale(1) } to { transform: scale(var(--zoom)) } }
+body:not(.starting) #app { animation: reveal .35s ease-out }
+@keyframes reveal { from { opacity: 0 } }
+@media (max-width: 660px) {
+  :root { --gutter: 5vw; --top: 60px }
+  .wordmark { width: 86px }
+  .aura { background: radial-gradient(ellipse 90vw 36vh, #71000baa, #31000250 46%, transparent 85%) }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+  #enter:hover, #enter:active { transform: none }
+}
