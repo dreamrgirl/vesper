@@ -44,36 +44,39 @@ export async function captions({ type, tmdbId, season = 1, episode = 1 }) {
 
 // Cloudflare challenges datacenter IPs on the JSON API. A headless Chromium solves the
 // challenge once and then fetches the JSON from inside the page.
-let browserPromise = null;
+let browserBusy = false;
 async function browserFetch(path) {
+  if (browserBusy) return null;
+  browserBusy = true;
+  let b = null;
   try {
     const { chromium } = await import('playwright-core');
-    if (!browserPromise) {
-      browserPromise = chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] }).catch(() => null);
-    }
-    const b = await browserPromise;
-    if (!b) return null;
-    const ctx = await b.newContext({ userAgent: UA });
+    // low-memory flags: this has to fit next to the server on a 512 MB instance
+    b = await chromium.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--single-process', '--no-zygote', '--disable-extensions'],
+    });
+    const ctx = await b.newContext({ userAgent: UA, viewport: { width: 800, height: 600 } });
     const page = await ctx.newPage();
-    try {
-      await page.goto('https://vidrock.net/', { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
-      for (let i = 0; i < 12; i++) {
-        const title = await page.title().catch(() => '');
-        if (!/just a moment/i.test(title)) break;
-        await page.waitForTimeout(700);
-      }
-      const txt = await page.evaluate(async (p) => {
-        try {
-          const r = await fetch(p, { headers: { Accept: 'application/json' } });
-          return r.ok ? await r.text() : '';
-        } catch { return ''; }
-      }, path);
-      return txt && txt.startsWith('{') ? JSON.parse(txt) : null;
-    } finally {
-      await ctx.close().catch(() => {});
+    await page.route('**/*', (route) => (['image', 'font', 'stylesheet', 'media'].includes(route.request().resourceType()) ? route.abort() : route.continue()));
+    await page.goto('https://vidrock.net/', { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+    for (let i = 0; i < 14; i++) {
+      const title = await page.title().catch(() => '');
+      if (!/just a moment/i.test(title)) break;
+      await page.waitForTimeout(700);
     }
+    const txt = await page.evaluate(async (p) => {
+      try {
+        const r = await fetch(p, { headers: { Accept: 'application/json' } });
+        return r.ok ? await r.text() : '';
+      } catch { return ''; }
+    }, path);
+    return txt && txt.startsWith('{') ? JSON.parse(txt) : null;
   } catch {
     return null;
+  } finally {
+    if (b) await b.close().catch(() => {});
+    browserBusy = false;
   }
 }
 

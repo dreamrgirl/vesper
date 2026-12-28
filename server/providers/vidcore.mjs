@@ -39,7 +39,7 @@ async function getBrowser() {
   if (!p) return null;
   for (const channel of ['chrome', 'msedge', 'chromium']) {
     try {
-      browser = await p.chromium.launch({ channel, headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-gpu'] });
+      browser = await p.chromium.launch({ channel, headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', '--single-process', '--no-zygote'] });
       browser.on('disconnected', () => { browser = null; });
       return browser;
     } catch { /* try next channel */ }
@@ -74,7 +74,7 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 40000 }).catch(() => {});
     for (let i = 0; i < 90 && !found; i++) await page.waitForTimeout(500);   // cloudflare can take a while
   } catch { /* fall through to negative cache */ }
-  finally { await ctx.close().catch(() => {}); }
+  finally { await ctx.close().catch(() => {}); if (process.env.KEEP_BROWSER !== '1') { await browser?.close().catch(() => {}); browser = null; } }
 
   if (!found) {
     negative.set(key, Date.now() + 10 * 60_000);
