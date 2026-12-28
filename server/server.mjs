@@ -6,6 +6,9 @@
 //   - identical concurrent requests share one in-flight promise
 //   - captions are fetched on their own deadline and never block playback
 //   - after resolving an episode, the next one is warmed in the background
+// keep the Playwright browser inside node_modules so build-time and runtime see the same path
+process.env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH || '0';
+
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
