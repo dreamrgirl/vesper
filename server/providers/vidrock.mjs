@@ -60,7 +60,10 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
     },
     signal: AbortSignal.timeout(6000),
   });
-  if (!apiRes.ok) throw new Error('vidrock api ' + apiRes.status);
+  if (!apiRes.ok) {
+    const body = await apiRes.text().catch(() => '');
+    throw new Error('vidrock api ' + apiRes.status + ' ' + (apiRes.headers.get('server') || '') + ' ' + body.replace(/\s+/g, ' ').slice(0, 120));
+  }
   const data = await apiRes.json();
 
   const streams = [];
