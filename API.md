@@ -27,3 +27,17 @@ A partial result is usable immediately. Vesper reissues the same query once afte
 The server menu shows `language`, `original`, `server`, `providerName` and `height`. Quality choices combine manifest representations and the available server heights. A source change saves the time and play state, detaches the previous engine and restores the state after the new metadata arrives. A current-manifest quality choice uses the engine's own controls. The client does not use the upstream debug URL or synthesize proxy headers.
 
 The [caption parser](src/captions.ts) consumes a fetched `caption.url` or local file as SRT or WebVTT. Language and source identify tracks, including multiple providers for the same language. A delayed download cannot replace a newer selection. A failed download keeps the last valid cues. The renderer displays plain text and ignores embedded markup.
+
+## Which device makes each request?
+
+The website and the Windows WebView both use the configured API. Hosting the static page on GitHub Pages does not require hosting that API on Render. The Windows executable embeds the client and still needs a separate service for the catalogue and stream lookup.
+
+| Request | Current path | When the viewer can connect directly |
+| --- | --- | --- |
+| Catalogue and source lookup | The client calls the configured API, which contacts providers | The provider offers a browser API with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) for the site and requires no confidential credentials in the client |
+| Video data | The bundled API supplies proxy URLs for HLS and files, and maintains DASH sessions | The API returns an absolute, provider-authorized `play_url` valid from the viewer’s device. The player already accepts this form |
+| Subtitles | The client fetches `caption.url` | The subtitle host allows browser reads from the site |
+
+For direct HLS playback with [hls.js](https://github.com/video-dev/hls.js#cors), every playlist and segment must allow cross-origin GET requests. The same browser access requirements apply to JavaScript-loaded DASH manifests and segments. A provider can permit playback from a video CDN while still requiring a server for lookup. If it requires a server-side session or binds playback to the resolver's IP, keep those requests together on a compatible service. Never ship server credentials to a browser.
+
+The [cross-origin playback test](tests/fullscreen.spec.mjs) runs the API and a synthetic HLS origin on separate ports. It checks that the media origin receives the segment requests and the API carries no video bytes. It makes no requests to commercial providers.

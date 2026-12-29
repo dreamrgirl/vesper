@@ -5,6 +5,7 @@ import { cueFrame, readSubtitles, type Cue } from './captions.ts'
 import { audioMenu, qualityMenu, playerTitle, captionMenu, controls, episodeMenu, shortcutMenu, speedMenu, speeds, type Menu } from './controls.ts'
 import { icon, type Icon } from './icons.ts'
 import { FramePreview } from './frames.ts'
+import { BrowserFullscreen } from './fullscreen.ts'
 import { positionKey, getPosition, setPosition } from './history.ts'
 import { subtitleFiles } from './local.ts'
 import { clamp, clock, read, required, save, spoken } from './utils.ts'
@@ -57,7 +58,8 @@ export class Player {
   private wasPlaying = false
   private finished = false
   private hover = false
-  private restoreFullscreen = false
+  private readonly stage = document.createElement('div')
+  private readonly web = new BrowserFullscreen(this.stage, () => this.updateFull(), text => this.notice(text))
   private nativeFullscreen = false
   private readonly windowChanged = (event: Event) => {
     const state = (event as MessageEvent).data
@@ -84,6 +86,9 @@ export class Player {
 
   constructor(host: HTMLDialogElement, close: () => void, chooseFile: () => void) {
     this.host = host
+    // The fullscreen target must stay connected when opening the next episode.
+    this.stage.className = 'player-stage'
+    host.replaceChildren(this.stage)
     this.close = close
     this.chooseFile = chooseFile
     desktop?.addEventListener('message',this.windowChanged)
@@ -97,6 +102,7 @@ export class Player {
   }
 
   open(title: Title, episode?: Episode, restart = false) {
+    const keepFill = title === this.title && this.host.classList.contains('fill')
     if (this.video) this.unload()
     if (title !== this.title) {
       this.preferredAudio = undefined
@@ -118,7 +124,8 @@ export class Player {
     this.resolving = !title.local
     this.checkingCaptions = this.captionChecked = this.autoCaptionTried = false
     this.host.className = title.local ? 'local-player' : 'stream-player'
-    this.host.innerHTML = controls(title, episode, !!document.pictureInPictureEnabled, !!desktop || document.fullscreenEnabled)
+    this.stage.innerHTML = controls(title, episode, !!document.pictureInPictureEnabled)
+    if (keepFill) this.fill(true)
     this.video = this.el('video')
     const v = this.video
     this.panel = this.el('#options')
@@ -129,6 +136,7 @@ export class Player {
     if (!this.host.open) this.host.showModal()
     this.host.focus({ preventScroll: true })
     const { signal } = this.abort
+    this.web.bind(v,signal)
     this.events(signal)
     v.volume = numericPref('volume', .8, 1)
     v.muted = read('muted', false)
@@ -284,7 +292,7 @@ export class Player {
     this.host.addEventListener('cancel', e => {
       e.preventDefault()
       if (this.menu) this.closeMenu()
-      else if (this.nativeFullscreen) void this.fullscreen()
+      else if (this.nativeFullscreen || this.web.active) void this.fullscreen()
       else this.close()
     }, {signal})
     this.host.addEventListener('click', event => this.clicked(event), {signal})
@@ -335,16 +343,16 @@ export class Player {
     }
     window.addEventListener('pointerup', done, {signal})
     window.addEventListener('pointercancel', done, {signal})
-    this.seek.addEventListener('pointermove', e => this.preview(e.clientX), {signal})
+    this.seek.addEventListener('pointermove', e => this.preview(e), {signal})
     this.seek.addEventListener('pointerleave', () => this.hidePreview(), {signal})
     document.addEventListener('keydown', e => this.key(e), {signal})
-    document.addEventListener('fullscreenchange', () => this.updateFull(), {signal})
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.remember()
       else this.updateCaptions()
     }, {signal})
     window.addEventListener('pagehide', () => this.remember(), {signal})
-    window.addEventListener('resize', () => this.fitCaption(), {signal})
+    window.addEventListener('resize', () => this.layout(), {signal})
+    listen('loadedmetadata', () => this.layout())
   }
 
   private button(name: string, glyph: Icon, label: string) {
@@ -433,12 +441,14 @@ export class Player {
       if (buffered.start(i) <= t && buffered.end(i) >= t) end = buffered.end(i)
     this.el('.loaded').style.width = clamp(100 * end/d,0,100) + '%'
   }
-  private preview(x: number) {
+  private preview(e: PointerEvent) {
     const d = this.video.duration
     if (!d || !Number.isFinite(d)) return
     const rail = this.seek.getBoundingClientRect()
-    const offset = clamp(x - rail.left, 0, rail.width)
-    const time = d * offset/rail.width
+    const sideways = this.host.classList.contains('sideways')
+    const width = sideways ? rail.height : rail.width
+    const offset = clamp(sideways ? e.clientY - rail.top : e.clientX - rail.left, 0, width)
+    const time = d * offset/width
     const card = this.el('.seek-card')
     card.hidden = false
     required('span',card).textContent = clock(time)
@@ -451,7 +461,7 @@ export class Player {
       this.framePreview.show(time)
     } else thumb.hidden = true
     const half = this.framePreview ? clamp(innerWidth * .065,52.5,130) : card.offsetWidth / 2
-    card.style.left = clamp(offset,half,rail.width - half) + 'px'
+    card.style.left = clamp(offset,half,width - half) + 'px'
   }
   private hidePreview() {
     this.el('.seek-card').hidden = true
@@ -474,23 +484,28 @@ export class Player {
     this.flash(this.video.muted ? 'mute' : 'speaker')
   }
   private updateFull() {
-    const full = this.nativeFullscreen || !!document.fullscreenElement
+    const full = this.nativeFullscreen || this.web.active
+    this.host.classList.toggle('is-fullscreen',full)
+    this.action('full')!.hidden = !desktop && !this.web.available
     this.button('full',full ? 'shrink' : 'expand', full ? 'Exit full screen (F)' : 'Full screen (F)')
+    if (!full) this.fill(false)
+    this.layout()
+    if (this.web.native) this.updateCaptions()
+    this.wake()
+  }
+  private layout() {
+    this.host.classList.toggle('sideways',this.web.inline && innerHeight > innerWidth && this.video.videoWidth >= this.video.videoHeight)
     this.fitCaption()
   }
-  private async fullscreen() {
-    if (desktop) {
-      desktop.postMessage(this.nativeFullscreen ? 'vesper:leave' : 'vesper:enter')
-      return
-    }
-    if (!document.fullscreenEnabled) return
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen()
-      else {
-        await document.documentElement.requestFullscreen()
-        this.restoreFullscreen = true
-      }
-    } catch { this.notice('Full screen isn’t available in this window.') }
+  private fill(on: boolean) {
+    this.host.classList.toggle('fill',on)
+    const button = this.action('fit')!
+    button.textContent = on ? 'Fit' : 'Fill'
+    button.setAttribute('aria-label',on ? 'Fit entire picture' : 'Fill screen')
+  }
+  private fullscreen() {
+    if (desktop) desktop.postMessage(this.nativeFullscreen ? 'vesper:leave' : 'vesper:enter')
+    else return this.web.toggle()
   }
   private async pip() {
     if (!document.pictureInPictureEnabled) return
@@ -597,6 +612,7 @@ export class Player {
   }
   private updateCaptions() {
     const enabled = !!this.track && this.cc
+    this.web.captions(this.cues,this.delay,enabled)
     this.action('captions')!.classList.toggle('on',enabled)
     const time = this.video.currentTime - this.delay
     const { text, nextChange } = enabled ? cueFrame(this.cues,time) : { text: '', nextChange: Infinity }
@@ -616,14 +632,15 @@ export class Player {
   private fitCaption() {
     if (!this.sub || !this.sub.textContent) return
     this.sub.style.fontSize = ''
-    const cap = Math.max(32, Math.min(innerHeight * .34, innerHeight - 180))
+    const height = this.stage.clientHeight
+    const cap = Math.max(32, Math.min(height * .34, height - 180))
     let px = parseFloat(getComputedStyle(this.sub).fontSize)
     // Keep long multiline or unbroken cues inside the picture, including on a phone.
     for (let i = 0; i < 7 && this.sub.scrollHeight > cap && px > 12; i++) {
       px = Math.max(12, px * .87)
       this.sub.style.fontSize = px + 'px'
     }
-    this.host.style.setProperty('--cue-height', Math.ceil(this.sub.getBoundingClientRect().height) + 'px')
+    this.host.style.setProperty('--cue-height', this.sub.offsetHeight + 'px')
   }
   private setCaptions(on: boolean) {
     if (!on) this.cancelSubtitle()
@@ -764,6 +781,7 @@ export class Player {
       case 'forward': this.skip(10); break
       case 'replay': this.to(0); this.play(); break
       case 'full': void this.fullscreen(); break
+      case 'fit': this.fill(!this.host.classList.contains('fill')); break
       case 'pip': void this.pip(); break
       case 'time': save('elapsed',this.elapsed = !this.elapsed); this.updateTime(); break
       case 'next': {
@@ -929,7 +947,7 @@ export class Player {
     this.unload()
     desktop?.removeEventListener('message',this.windowChanged)
     desktop?.postMessage('vesper:leave')
-    if (this.restoreFullscreen && document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    this.web.destroy()
     this.host.close()
     this.host.replaceChildren()
   }

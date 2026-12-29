@@ -2,12 +2,16 @@
   --edge: clamp(21px, 2.5vw, 75px);
   --control: clamp(43px, 3.65vw, 75px);
   --bottom: max(env(safe-area-inset-bottom), clamp(18px, 2.9vh, 55px));
+  --top: max(env(safe-area-inset-top),var(--bottom));
+  --left: max(var(--edge),calc(env(safe-area-inset-left) + 10px));
+  --right: max(var(--edge),calc(env(safe-area-inset-right) + 10px));
   --hud: calc(var(--bottom) + var(--control) + 40px);
   --symbol: calc(var(--control) * .65);
   max-width: none;
   max-height: none;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   margin: 0;
   inset: 0;
   background: #000;
@@ -18,11 +22,13 @@
   touch-action: manipulation;
 }
 #player::backdrop { background: black }
+.player-stage { position:absolute; inset:0; background:black; overflow:hidden }
 #player::selection { background: transparent }
 #player button:focus-visible, #player input:focus-visible { outline-offset: 2px }
 .picture, .picture video { inset: 0; width: 100%; height: 100%; position: absolute }
 .picture { display: grid; place-items: center; isolation: isolate; background-position: center; background-size: contain; background-repeat: no-repeat }
 .picture video { object-fit: contain; background-color: black }
+.top-tools [data-do="fit"] { display:none }
 .caption-layer {
   position:absolute;
   display:grid;
@@ -61,7 +67,7 @@
 .chrome > * { pointer-events: auto }
 .player-top {
   top: 0;
-  padding: max(env(safe-area-inset-top),var(--bottom)) var(--edge) 0;
+  padding: var(--top) var(--right) 0 var(--left);
   gap: 12px;
   z-index: 3;
 }
@@ -70,7 +76,7 @@
   flex-direction: column;
   bottom: 0;
   align-items: stretch;
-  padding: 0 var(--edge) var(--bottom);
+  padding: 0 var(--right) var(--bottom) var(--left);
   z-index: 3;
 }
 .player-bottom::before { top: min(-10vh,-75px); background: linear-gradient(0deg,#000e 0%,#0009 48%, transparent 100%) }
@@ -157,7 +163,7 @@
 .feedback { width:88px; height:88px; flex-direction:column; display:flex; align-items:center; justify-content:center; gap:2px; background:#0008; border-radius:50%; font-size:14px; animation: feedback .4s ease forwards }
 .feedback svg { width:36px; height:36px }
 @keyframes feedback { 0% { opacity:0; transform:translate(-50%,-50%) scale(.95) } 28% {opacity:1} 100% {opacity:0; transform:translate(-50%,-50%) scale(1.14)} }
-#player .notice { position:absolute; bottom:auto; top:max(14%,64px); background:#151518ee; color:white; z-index:9 }
+#player .notice { position:absolute; bottom:auto; top:max(14%,64px); background:#151518ee; color:white; z-index:9; pointer-events:none }
 .error, .end-screen { position:absolute; inset:0; display:flex; flex-direction:column; gap:14px; padding: var(--edge); align-items:center; justify-content:center; text-align:center; z-index:2; background:#080809d9 }
 .error > svg { width:44px; height:44px; color:#d3d3d3 }
 .error h2, .end-screen h2 { font-size:clamp(24px,2.2vw,44px); line-height:1.1; overflow-wrap:anywhere; max-width:100% }
@@ -169,7 +175,7 @@
   --panel-bottom: calc(var(--hud) + 7px);
   position:absolute;
   bottom:var(--panel-bottom);
-  right:var(--edge);
+  right:var(--right);
   width: min(360px,100% - 2 * var(--edge));
   max-height: min(65vh,100% - var(--panel-bottom) - 24px);
   z-index: 7;
@@ -261,10 +267,7 @@
   .feedback { width:62px; height:62px }
   .feedback svg { width:27px; height:27px }
 }
-@media (max-width: 660px) {
-  #player { --edge: 14px; --control: 40px; --symbol:23px }
-  .mobile-title { flex-direction:column; align-items:flex-start; font-size:15px; gap:1px }
-  .mobile-title span { margin:0; font-size:12px; max-width:100% }
+@media (max-width:660px), (pointer:coarse) and (max-height:600px) {
   .top-tools [data-do="keys"] { display:none }
   .transport {
     position:fixed;
@@ -284,6 +287,11 @@
   #player:has(.end-screen:not([hidden])) .transport,
   #player:has(#options:not([hidden])) .transport { display:none }
   #player:not(.quiet) .feedback { display:none }
+}
+@media (max-width: 660px) {
+  #player { --edge: 14px; --control: 40px; --symbol:23px }
+  .mobile-title { flex-direction:column; align-items:flex-start; font-size:15px; gap:1px }
+  .mobile-title span { margin:0; font-size:12px; max-width:100% }
   .picture { background-color:#000 }
   .captions, .quiet .captions {
     bottom: max(calc(var(--hud) + 8px),calc(50% - 28.125vw - 4.4em));
@@ -313,13 +321,13 @@
   .customize { padding-inline:14px }
 }
 @media (max-height: 480px) {
-  #player { --bottom:6px; --control:38px; --symbol:23px; --hud:77px }
+  #player { --bottom:max(env(safe-area-inset-bottom),6px); --control:38px; --symbol:23px; --hud:calc(var(--bottom) + 71px) }
   #options { max-height: calc(100% - var(--panel-bottom) - 9px) }
   #options .list-heading, .autoplay { min-height:32px; padding:8px 15px }
   #options .seasons select { padding-block:5px }
   #options .episode { padding:8px 15px }
-  .captions { --caption: clamp(16px,4.8vh,25px); bottom:88px }
-  .quiet .captions { bottom:7.5vh }
+  .captions { --caption: clamp(16px,4.8vh,25px); bottom:calc(var(--hud) + 11px) }
+  .quiet .captions { bottom:max(calc(env(safe-area-inset-bottom) + 8px),7.5vh) }
   .top-tools, .player-top { gap:6px }
   .error, .end-screen { gap:8px }
   .error > svg { display:none }
@@ -335,7 +343,7 @@
   #player:has(.panel-speed) { --menu-w: min(230px,44vw) }
   #player:has(.panel-keys) { --menu-w: min(286px,44vw) }
   #player #options { width:var(--menu-w) }
-  #player:has(#options:not([hidden])) .caption-layer { right:calc(var(--menu-w) + var(--edge)) }
+  #player:has(#options:not([hidden])) .caption-layer { right:calc(var(--menu-w) + var(--right)) }
   #player:has(#options:not([hidden])) .captions { max-width:92%; transition:none }
 }
 @media (max-width:699px) and (max-aspect-ratio:6/5) {
@@ -376,3 +384,77 @@
 @media(max-height:460px) {
   #options .choice button { min-height:38px; padding-block:8px }
 }
+
+/* Keep the picture edge-to-edge and the interactive areas inside the cutouts. */
+@media (pointer:coarse) and (max-width:660px), (pointer:coarse) and (max-height:600px) {
+  #player, #player.stream-player {
+    --control:44px;
+    --symbol:24px;
+    --top:max(6px,env(safe-area-inset-top));
+    --bottom:max(6px,calc(env(safe-area-inset-bottom) + 3px));
+    --hud:calc(var(--bottom) + 80px);
+  }
+  #player .control { min-height:44px }
+  #player .timing { height:36px; margin:0; font-size:13px }
+  #player .remaining { min-height:36px }
+  #player .volume-slider, #player [data-do="pip"] { display:none }
+  #player .control-row, #player .options-row { gap:clamp(2px,1vw,12px) }
+  .caption-layer { inset-inline:max(env(safe-area-inset-left),env(safe-area-inset-right)) }
+  #player:has(.captions:not(:empty)) .transport {
+    top:clamp(calc(var(--top) + 74px),100% - var(--hud) - var(--cue-height,28px) - 42px,50%);
+  }
+  #player .top-tools [data-do="fit"] {
+    min-width:50px;
+    min-height:44px;
+    font-size:14px;
+    font-weight:650;
+    text-shadow:0 1px 4px #000;
+  }
+}
+@media (pointer:coarse) and (max-width:410px) {
+  #player.stream-player { --control:clamp(36px,calc((100vw - 2 * var(--edge) - 10px) / 8),44px); --symbol:22px }
+  #player.stream-player .control-row, #player.stream-player .options-row { gap:2px }
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:600px) {
+  #player.is-fullscreen [data-do="fit"] { display:inline-flex }
+  #player.fill .picture video { object-fit:cover }
+  #player .captions { --caption:clamp(16px,4.8dvh,25px); bottom:calc(var(--hud) + 8px) }
+  #player.quiet .captions { bottom:max(calc(env(safe-area-inset-bottom) + 8px),7.5dvh) }
+}
+@media (pointer:coarse) and (max-height:350px) {
+  #player:has(.notice:not([hidden])) .mobile-title { visibility:hidden }
+  #player .notice {
+    top:calc(var(--top) + 22px);
+    left:calc(var(--left) + 48px);
+    transform:translateY(-50%);
+    max-width:calc(100% - var(--left) - var(--right) - 165px);
+    padding:6px 10px;
+    font-size:13px;
+    line-height:1.15;
+  }
+}
+
+/* Portrait-only webviews that deny both fullscreen APIs get a reversible
+   landscape view. Map each physical safe area to its rotated edge. */
+#player.sideways {
+  --top:max(6px,env(safe-area-inset-right));
+  --bottom:max(6px,env(safe-area-inset-left));
+  --left:max(17px,calc(env(safe-area-inset-top) + 10px));
+  --right:max(17px,calc(env(safe-area-inset-bottom) + 10px));
+  inset:0 auto auto 100%;
+  width:100dvh;
+  height:100dvw;
+  transform-origin:0 0;
+  transform:rotate(90deg);
+}
+#player.sideways [data-do="fit"] { display:inline-flex }
+#player.sideways.fill .picture video { object-fit:cover }
+#player.sideways .caption-layer { inset-inline:max(var(--left),var(--right)) }
+#player.sideways .captions { --caption:clamp(16px,4.8dvw,25px); bottom:calc(var(--hud) + 8px) }
+#player.sideways.quiet .captions { bottom:max(var(--bottom),7.5dvw) }
+#player.sideways #options {
+  --panel-bottom:calc(var(--hud) + 7px);
+  width:min(360px,48%);
+  max-height:calc(100% - var(--panel-bottom) - var(--top));
+}
+#player.sideways:has(#options:not([hidden])) .caption-layer { right:calc(var(--right) + min(360px,48%)) }

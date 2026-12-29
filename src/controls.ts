@@ -18,7 +18,7 @@ export function playerTitle(t: Title, ep?: Episode) {
   return `<strong>${esc(t.title)}</strong>${ep ? '<span>' + epCode(ep) + '  ' + esc(ep.title) + '</span>' : ''}`
 }
 
-export function controls(t: Title, ep: Episode | undefined, pip: boolean, fullscreen: boolean) {
+export function controls(t: Title, ep: Episode | undefined, pip: boolean) {
   const next = nextEpisode(t, ep)
   const heading = playerTitle(t,ep)
   return `<div class="picture">
@@ -36,6 +36,7 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean, fullsc
     ${control('back','back','Back to browse')}
     <div class="mobile-title">${heading}</div>
     <div class="top-tools">
+      <button data-do="fit" aria-label="Fill screen">Fill</button>
       ${control('open','folder','Open video (Ctrl+O)')}
       ${control('keys','keyboard','Keyboard shortcuts (?)', true)}
     </div>
@@ -76,7 +77,7 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean, fullsc
         ${t.local ? '' : control('quality','quality','Video quality (Q)',true)}
         ${control('speed','speed','Playback speed',true)}
         ${pip ? control('pip','pip','Picture in picture (P)') : ''}
-        ${fullscreen ? control('full','expand','Full screen (F)') : ''}
+        ${control('full','expand','Full screen (F)')}
       </div>
     </div>
   </div>

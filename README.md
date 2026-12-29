@@ -40,6 +40,12 @@ The [Home screen](docs/screens/home.jpg), [Series page](docs/screens/series.jpg)
 - **Subtitles** lists tracks by language and provider. Choose one or load a local SRT or WebVTT file. The player keeps the selected language and provider for the next episode when available. Text is bold white with a dark edge. Use the size controls and shift timing in 0.25-second steps. Select the timing value to reset.
 - **Open file** or drag a movie or several episodes onto the app. Select files named like `Harbour.S01E02.Low.Tide.mp4` or `Harbour.1x03.webm` to group them. Select matching subtitles with each file, for example `Harbour.S01E02.Low.Tide.en.srt`. Subtitle files up to 10 MiB in UTF-8 or BOM-marked UTF-16 are supported.
 
+### Fullscreen on phones
+
+Tap the picture to reveal the controls, then tap the corners at the bottom right. Vesper requests landscape for wide videos where the phone allows it. In landscape, **Fill** crops the edges to fill the display and **Fit** restores the whole picture. The choice carries over to the next episode until you leave fullscreen.
+
+On iPhones that only support video fullscreen, Safari supplies the controls and caption styling. Vesper passes the selected subtitles and timing adjustment to the system player. Exit fullscreen to change servers or episodes. In a restricted browser that refuses both fullscreen modes, Vesper can turn the picture and controls sideways inside the visible page. The browser bars may remain visible.
+
 ## Shortcuts
 
 | Keys | Action |
