@@ -63,6 +63,7 @@ export class StreamingSession {
   private complete = false
   private rejectedByManifest = false
   private preferredLanguage?: string
+  private manualSource = false
   private triedLighter = false
   private at: number
   private playWhenReady = true
@@ -96,6 +97,20 @@ export class StreamingSession {
       if (index === -1) this.streams.push(source)
       else this.streams[index] = source
     }
+    // A full reply can reveal a better original after an early HD start.
+    // Respect manual server/quality choices and retain the current position.
+    if (final && this.best && !this.manualSource && !preferred && this.current &&
+        (this.state === 'ready' || this.state === 'loading')) {
+      const next = initialSource(this.streams)
+      const top = this.streams[next]
+      const currentPixels = this.actual ? pixels(this.actual) : pixels(this.current)
+      if (top && top !== this.current && language(top) === this.preferredLanguage &&
+          pixels(top) > currentPixels && !this.attempted.has(this.sourceKey(top))) {
+        this.capture()
+        this.attempted.delete(this.sourceKey(this.current))
+        this.attach(next)
+      }
+    }
     if (this.state === 'resolving') {
       if (this.index >= 0) this.tryAnother()
       else {
@@ -115,6 +130,7 @@ export class StreamingSession {
   choose(index: number, height?: number, manualHD = false) {
     if (!this.streams[index] || this.stopped) return
     this.capture()
+    this.manualSource = true
     this.attempted.clear()
     this.lower.clear()
     this.useLower = this.triedLighter = false
@@ -142,6 +158,8 @@ export class StreamingSession {
       // throwing away its measured bandwidth, current picture or position.
       if (this.state === 'ready' && this.engine?.enableAuto && this.levels.length > 1) {
         this.height = undefined
+        this.useLower = false
+        this.lower.clear()
         this.rejectedByManifest = false
         this.rejectedResolution = undefined
         this.attempted.clear()
@@ -563,7 +581,7 @@ export class StreamingSession {
       lastMediaSettingsCachingInfo:{enabled:false},
       saveLastMediaSettingsForCurrentStreamingSession:false,
       abr:{
-        initialBitrate:{video:this.best ? 1000000 : this.manualHD ? -1 : seed && Number.isFinite(seed) && seed > 0 ? seed : 1000},
+        initialBitrate:{video:this.manualHD ? -1 : seed && Number.isFinite(seed) && seed > 0 ? seed : 1000},
         limitBitrateByPortal:false,
         autoSwitchBitrate:{video:true},
         throughput:{averageCalculationMode:'throughputCalculationModeDateWeightedHarmonicMean',
@@ -602,9 +620,13 @@ export class StreamingSession {
         this.rejectedByManifest = true
         fail()
       } else if (this.manualHD || this.best) {
-        const selected = this.best ? [...representations].sort((a,b) => pixels(b) - pixels(a))[0]
+        const selected = this.best ? [...representations].sort((a,b) =>
+          pixels(b) - pixels(a) || a.bandwidth - b.bandwidth)[0]
           : representations.find(rep => rep.height === this.height)
         if (selected) {
+          // The initial request can precede our selection. Reject the active
+          // representation if its decoded dimensions contradict the manifest.
+          selectedVideo = String(selected.id)
           dash.updateSettings({streaming:{abr:{autoSwitchBitrate:{video:false}}}})
           dash.setRepresentationForTypeById('video',selected.id,true)
         }
