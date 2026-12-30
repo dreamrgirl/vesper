@@ -2,6 +2,7 @@ import { service, connect } from './service.mjs'
 import { verifyCatalogue } from './live.mjs'
 import { verifyUpgrade } from './connection.mjs'
 import { checkAudio } from './audio-check.mjs'
+import { checkBoost } from './sound-check.mjs'
 import { checkProviders } from './provider-check.mjs'
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
@@ -152,6 +153,8 @@ try {
     }
     expect(server.parties.stats().connections).toBe(0)
   } finally { await chrome.close() }
+  await checkBoost(page,'https://vesper.localhost/')
+  console.log('Windows audio boost, mute, source changes and clean shutdown passed')
   for (const kind of ['hls','dash']) {
     await checkAudio(page,server,kind,'https://vesper.localhost/')
     console.log('Windows '+kind+' original first and manual dub confirmed by audio segment paths')

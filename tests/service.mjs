@@ -43,7 +43,7 @@ export async function service(partyOptions) {
     const p = url.pathname, q = url.searchParams
     const number = calls.filter(c=>c.path===p).length + 1
     calls.push({path:p,query:Object.fromEntries(q),time:Date.now(),range:req.headers.range,raw:req.url})
-    res.setHeader('Access-Control-Allow-Origin','*')
+    if (!config.noCorsMedia || !p.startsWith('/media/')) res.setHeader('Access-Control-Allow-Origin','*')
     res.setHeader('Access-Control-Allow-Headers','Range, Content-Type, Cache-Control')
     res.setHeader('Access-Control-Expose-Headers','Content-Range, Accept-Ranges, Content-Length')
     res.setHeader('Access-Control-Allow-Private-Network','true')

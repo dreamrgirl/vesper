@@ -1,4 +1,5 @@
 import * as api from './api.ts'
+import { SoundBoost, boostMode, type Boost } from './sound.ts'
 import { StreamingSession } from './streaming.ts'
 import { audioChoice, type AudioChoice } from './audio.ts'
 import { resolutionLabel } from './quality.ts'
@@ -39,6 +40,10 @@ export class Player {
   private sub!: HTMLElement
   private seek!: HTMLInputElement
   private volume!: HTMLInputElement
+  private mediaEvents!: AbortController
+  private sound!: SoundBoost
+  private boostPreference = boostMode(read('boost','off'))
+  private boostChange = 0
   private abort = new AbortController()
   private objectURL?: string
   private cues: Cue[] = []
@@ -152,8 +157,7 @@ export class Player {
     if (!this.host.open) this.host.showModal()
     this.host.focus({ preventScroll: true })
     const { signal } = this.abort
-    this.web.bind(v,signal)
-    this.events(signal)
+    this.bindVideo()
     v.volume = numericPref('volume', .8, 1)
     v.muted = read('muted', false)
     const speed = Number(read('speed',1))
@@ -185,6 +189,7 @@ export class Player {
       this.party.status('loading')
       if (this.party.host && !followRoom) this.sendTime(at,false)
       this.streaming = new StreamingSession(v,at,{
+        plainVideo: () => this.plainVideo(),
         loading: () => {
           this.host.classList.remove('unavailable')
           this.host.classList.add('checking-video')
@@ -203,12 +208,10 @@ export class Player {
             this.restoring = false
             this.followClock()
           } else if (play && !this.holdForInvite && this.party.phase !== 'reconnecting') this.play()
-          else { v.pause(); this.buffer(false) }
+          else { this.video.pause(); this.buffer(false) }
         },
         changed: () => {
-          const source = this.streaming?.current
-          this.button('audio','audio',source ? 'Audio & servers (A) · ' + source.language +
-            (source.original === true ? ' · Original' : source.original === false ? ' · Dub' : '') : 'Audio & servers (A)')
+          this.updateAudioButton()
           const size = this.streaming?.actual
           const mode = this.streaming?.automatic ? 'Auto · ' : ''
           this.button('quality','quality',size ? 'Video quality (Q) · ' + mode + resolutionLabel(size) : 'Video quality (Q)')
@@ -382,11 +385,67 @@ export class Player {
     }
   }
 
+  private bindVideo() {
+    this.mediaEvents = new AbortController()
+    const { signal } = this.mediaEvents
+    this.sound = new SoundBoost(this.video)
+    this.web.bind(this.video,signal)
+    this.events(signal)
+  }
+
+  // A routed element cannot return to native output. If a host rejects
+  // CORS, retry on a fresh element with the same controls and position.
+  private plainVideo() {
+    if (!this.sound.routed) return this.video
+    const previous = this.video
+    const next = previous.cloneNode(false) as HTMLVideoElement
+    this.mediaEvents.abort()
+    this.sound.destroy()
+    next.volume = previous.volume
+    next.muted = previous.muted
+    next.defaultPlaybackRate = previous.defaultPlaybackRate
+    previous.replaceWith(next)
+    this.video = next
+    this.bindVideo()
+    return next
+  }
+
+  private updateAudioButton() {
+    const source = this.streaming?.current
+    const label = this.title.local ? 'Audio (A)' : 'Audio & servers (A)'
+    const track = source ? ' · ' + source.language +
+      (source.original === true ? ' · Original' : source.original === false ? ' · Dub' : '') : ''
+    const mode = this.sound.mode
+    const effect = mode === 'dialogue' ? ' · Dialogue boost' : mode === 'volume' ? ' · Volume boost' : ''
+    this.action('audio')?.classList.toggle('on',mode !== 'off')
+    this.button('audio','audio',label + track + effect)
+  }
+
+  private async boost(mode: Boost, automatic = false) {
+    const sound = this.sound
+    const change = ++this.boostChange
+    const applied = await sound.set(mode)
+    if (this.abort.signal.aborted || this.sound !== sound || change !== this.boostChange) return
+    this.updateAudioButton()
+    if (applied && !automatic) {
+      save('boost',this.boostPreference = mode)
+      if (this.menu !== 'audio') this.notice(mode === 'off' ? 'Sound boost off' :
+        mode === 'dialogue' ? 'Dialogue boost on' : 'Volume boost on')
+    } else if (!applied && !automatic) this.notice('Sound boost is unavailable for this source.')
+    if (this.menu === 'audio') this.refreshMenu()
+  }
+
   private events(signal: AbortSignal) {
     const v = this.video
     const listen = <T extends keyof HTMLMediaElementEventMap>(name: T, handler: () => void) =>
       v.addEventListener(name, handler, {signal})
+    listen('loadeddata', () => {
+      if (this.boostPreference !== 'off' && this.sound.mode !== this.boostPreference && this.sound.available)
+        void this.boost(this.boostPreference,true)
+      if (this.menu === 'audio') this.refreshMenu()
+    })
     listen('play', () => {
+      this.sound.resume()
       if (this.party.guest && (!this.party.connected || !this.party.clock.playing)) { v.pause(); return }
       this.blocked = this.guestPaused = false
       this.finished = false
@@ -443,6 +502,7 @@ export class Player {
       }
     }, {signal})
     this.host.addEventListener('pointerdown', e => {
+      this.sound.resume()
       this.keyboard = false
       if (e.pointerType !== 'mouse') this.lastTouch = Date.now()
     }, {signal})
@@ -453,7 +513,9 @@ export class Player {
     this.host.addEventListener('focusin', () => { if (this.keyboard) this.wake() }, {signal})
     this.host.addEventListener('change', e => {
       const field = e.target as HTMLInputElement
-      if (field.id === 'sub-file') {
+      if (field.name === 'boost') {
+        void this.boost(boostMode(field.value))
+      } else if (field.id === 'sub-file') {
         if (field.files?.[0]) void this.addSubtitles(field.files[0])
         field.value = ''
       } else if (field.matches('select')) {
@@ -839,7 +901,7 @@ export class Player {
           '<button class="season-status" data-do="retry-season">Couldn’t load episodes. Retry</button>'
         break
       case 'audio':
-        this.panel.innerHTML = audioMenu(this.streaming!)
+        this.panel.innerHTML = audioMenu(this.streaming,this.sound.mode,this.sound.available)
         break
       case 'quality':
         this.panel.innerHTML = qualityMenu(this.streaming!)
@@ -873,7 +935,7 @@ export class Player {
     this.fitCaption()
     this.panel.scrollTop = 0
     this.panel.querySelector<HTMLElement>('[aria-current]')?.scrollIntoView({block:'nearest'})
-    if (this.keyboard) this.panel.querySelector<HTMLElement>('select, button[aria-pressed="true"],button')?.focus()
+    if (this.keyboard) this.panel.querySelector<HTMLElement>('select, input:checked:enabled, button[aria-pressed="true"],button')?.focus()
     this.wake()
   }
   private closeMenu() {
@@ -998,6 +1060,8 @@ export class Player {
     if (e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented || this.room.dialog.open) return
     const target = e.target as HTMLElement
     const key = e.key.toLowerCase()
+    this.sound.resume()
+    if (target.matches('input[name="boost"]') && (key === ' ' || key === 'enter' || key.startsWith('arrow'))) return
     if (this.party.guest && /^(arrowleft|arrowright|j|l|n|e|home|end|[0-9])$/.test(key)) {
       e.preventDefault()
       this.notice('The host controls playback')
@@ -1040,6 +1104,7 @@ export class Player {
         this.flash(this.video.muted ? 'mute' : 'speaker', Math.round(this.video.volume * 100) + '%')
         break
       case 'm': this.mute(); break
+      case 'b': if (!e.repeat) void this.boost(this.sound.mode === 'dialogue' ? 'off' : 'dialogue'); break
       case 'f': void this.fullscreen(); break
       case 'p': void this.pip(); break
       case 'c': this.setCaptions(!this.cc || (!this.track && !this.downloading)); break
@@ -1125,6 +1190,8 @@ export class Player {
     this.remember()
     this.hidePreview()
     this.abort.abort()
+    this.mediaEvents.abort()
+    this.sound.destroy()
     this.cancelSubtitle()
     for (const c of this.tracks) if (c.temporary) void api.releaseCaption(c)
     this.streaming?.destroy()

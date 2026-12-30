@@ -5,6 +5,7 @@ import { languageName, pixels } from '../server/languages.mjs'
 import { initialSource, language, orderedSources, trackCode, trackSource, type AudioChoice } from './audio.ts'
 
 interface Events {
+  plainVideo(): HTMLVideoElement
   loading(): void
   ready(play: boolean): void
   changed(): void
@@ -69,7 +70,7 @@ export class StreamingSession {
   private triedLighter = false
   private at: number
   private playWhenReady = true
-  private readonly video: HTMLVideoElement
+  private video: HTMLVideoElement
   private readonly events: Events
   private timer = 0
   private stopped = false
@@ -278,7 +279,7 @@ export class StreamingSession {
     this.detach()
   }
 
-  private attach(index: number, height?: number, fallback?: {native?: boolean, rendition?: number, skipDash?: string[]}) {
+  private attach(index: number, height?: number, fallback?: {native?: boolean, rendition?: number, skipDash?: string[], plain?: boolean}) {
     this.state = 'loading'
     this.detach()
     this.index = index
@@ -296,7 +297,9 @@ export class StreamingSession {
     this.attempted.add(this.sourceKey(this.current))
     this.binding = new AbortController()
     const {signal} = this.binding
+    if (fallback?.plain) this.video = this.events.plainVideo()
     const v = this.video
+    v.removeAttribute('crossorigin')
     const source = this.current
     let nativeHD = false
     let nativeTracks = source.kind === 'file'
@@ -361,7 +364,15 @@ export class StreamingSession {
     this.events.loading()
     this.events.changed()
     this.timer = window.setTimeout(fail,25000)
-    v.addEventListener('error',() => { if (v.error) fail() },{signal})
+    v.addEventListener('error',() => {
+      if (!v.error) return
+      // Some external MP4 hosts permit playback but deny Web Audio. Retry
+      // once without CORS, keeping regular audio and the same server.
+      if (v.crossOrigin && source.kind === 'file' && !fallback?.plain &&
+          v.readyState === 0 && v.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+        this.attach(index,height,{plain:true})
+      } else fail()
+    },{signal})
     type NativeTrack = {language:string,label:string,enabled:boolean}
     const selectNativeAudio = () => {
       if (!nativeTracks || wrongAudio || signal.aborted) return
@@ -429,9 +440,15 @@ export class StreamingSession {
     v.addEventListener('loadedmetadata',sample,{signal})
     for (const event of ['loadedmetadata','loadeddata','canplay']) v.addEventListener(event,verify,{signal})
     const { kind, play_url } = source
-    if (kind === 'file') v.src = play_url
-    else if (kind === 'dash') void this.dash(play_url,signal,fail,skipDash).catch(fail)
+    if (kind === 'file') {
+      if (!fallback?.plain && typeof AudioContext === 'function') v.crossOrigin = 'anonymous'
+      v.src = play_url
+    } else if (kind === 'dash') void this.dash(play_url,signal,fail,skipDash).catch(fail)
     else void this.hls(play_url,signal,fail,() => {
+      if (!fallback?.plain) {
+        this.attach(index,height,{...fallback,plain:true})
+        return
+      }
       nativeTracks = true
       nativeHD = Boolean(fallback?.native !== false && this.requiresHD && source.hd_play_url && source.hd_play_url !== play_url)
       v.src = nativeHD ? source.hd_play_url! : play_url

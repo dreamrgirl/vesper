@@ -351,7 +351,7 @@
   #player:has(#options:not([hidden])) .captions { bottom:calc(var(--hud) + 8px); transition:none }
   #player:has(.captions:not(:empty)) #options {
     --panel-bottom: calc(var(--hud) + var(--cue-height, 55px) + 20px);
-    max-height: calc(100% - var(--panel-bottom) - 18px);
+    max-height: calc(100% - var(--panel-bottom) - var(--control) - var(--top) - 8px);
   }
 }
 @media (max-width: 825px) and (min-aspect-ratio: 6/5) {
@@ -365,6 +365,26 @@
 #player.unavailable .captions { display:none }
 #options .option-status { padding:12px 22px; color:#bfbfc1; font-size:14px }
 #options .choice small { display:block; color:#b6b6bb; font-weight:450; font-size:13px; margin-top:3px; white-space:normal; overflow-wrap:anywhere }
+.sound-boost { min-width:0; margin:0; padding:0 21px 13px; border:0 }
+.sound-boost legend { padding:0; font-size:14px; font-weight:550; color:#d0d0d2 }
+.boost-modes { display:flex; background:#09090a; padding:3px; margin:8px 0; border-radius:6px }
+.boost-modes label { position:relative; flex:1; cursor:pointer }
+.boost-modes input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:inherit; margin:0 }
+.boost-modes span {
+  display:grid; min-height:36px; place-items:center; color:#ccc;
+  font-size:14px; font-weight:550; border-radius:4px
+}
+.boost-modes input:checked + span { color:#141414; background:white; font-weight:700 }
+.boost-modes input:focus-visible + span { outline:2px solid white; outline-offset:2px }
+.sound-boost:disabled .boost-modes { display:none }
+.sound-boost p { margin:5px 0 0; color:#b6b6bb; font-size:13px; line-height:1.35 }
+.sound-boost + .choice { border-top:1px solid #ffffff1f; padding-top:5px }
+@media (hover:hover) { .boost-modes label:hover input:not(:checked) + span { background:#ffffff1c } }
+@media (pointer:coarse) { .boost-modes span { min-height:44px } }
+@media (max-width:410px) {
+  #player.local-player { --control:clamp(36px,calc((100vw - 2 * var(--edge) - 10px) / 7),44px) }
+  #player.local-player .control-row, #player.local-player .options-row { gap:2px }
+}
 #options .choice svg { flex-shrink:0 }
 #options .choice button span { white-space:normal; overflow-wrap:anywhere }
 #options .choice [aria-pressed="true"] svg { color:white }

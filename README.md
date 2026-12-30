@@ -50,6 +50,8 @@ The [Home screen](docs/screens/home.jpg), [Series page](docs/screens/series.jpg)
 - **Home**, **Movies**, **Series** and **Search** use the configured service. Browse pages support **Load more**. The film and series databases can use the same numeric TMDB id without sharing watch progress. Saved cards stay in My List and Continue Watching even when they leave the Home feed.
 - **Play** starts the highest-resolution original audio source available. **More Info** shows details and the episode picker. **Next episode** crosses seasons. Turn on autoplay in **Episodes** if you want it. Autoplay starts off.
 - **Audio & servers** shows the title’s original language first, with other languages, provider names and resolutions below it. The player checks spoken-language labels in the provider results and adaptive streams. If no source confirms the original, choose a track to begin. Changing quality or retrying another server keeps the same language. A deliberate choice carries over to the next episode when available.
+- In **Audio & servers**, choose **Dialogue** for clearer voices or **Volume** to lift the whole mix. **Off** keeps the original sound. Press **B** to toggle Dialogue. Local files use the same controls under **Audio**. Vesper remembers this preference on your device. Each viewer in a watch party can use a different setting.
+- Sound boost uses local equalization and dynamic range compression. It works on stereo mixes as a whole, so other sounds in the same frequency range can also get louder. Sources that only support native playback keep normal audio. [Browsers restrict Web Audio for some cross-origin files](https://www.w3.org/TR/webaudio-1.0/#MediaElementAudioSourceNode-security).
 - **Video quality** defaults to **Best available** within the selected language. A 720p original takes priority over a 1080p dub. Press **Q** to check the picture the device receives. A 1920 × 800 cinema crop reads **1080p [Widescreen]** and plays at its original shape. Provider labels such as **Up to 1080p** are estimates.
 - **Auto** follows available bandwidth on adaptive streams. It steps down when playback is at risk and returns to 1080p or higher when the connection recovers. A quality change can take a few segments to appear. The quality menu shows the current resolution. A single file only has one resolution.
 - **1080p minimum** enforces the HD floor for the current video. If no source in that language qualifies, choose **Allow lower quality** to continue. Switching keeps the current time, pause state, playback rate and captions. Local files always open at their original resolution.
@@ -72,6 +74,7 @@ On iPhones that only support video fullscreen, Safari supplies the controls and 
 | Left / Right or J / L | Skip 10 seconds |
 | Up / Down or M | Adjust volume or mute |
 | A / Q | Audio and servers / Video quality |
+| B | Toggle dialogue boost |
 | C | Toggle captions or open the subtitle controls |
 | E / N | Episodes / Next episode |
 | F or double-click | Fullscreen |
