@@ -52,6 +52,7 @@ export function resumeEpisode(t: Title) {
 }
 
 export function setPosition(t: Title, ep: Episode | undefined, seconds: number, duration: number, complete = false) {
+  if (t.local && t.stream) return
   if (!(duration > 0) || !Number.isFinite(duration) || !Number.isFinite(seconds)) return
   const id = titleKey(t)
   const key = positionKey(t, ep)

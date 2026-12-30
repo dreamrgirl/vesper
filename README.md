@@ -28,6 +28,14 @@ If an older Windows installation reports `localhost:8787`, reopen the updated ap
 
 **Connection settings** is also at the bottom of each catalogue page. Enter a trusted HTTP or HTTPS base URL without the `/api` suffix. A path prefix is supported. Save to reload. Clear the field to restore the build default. Browser and desktop settings are separate. For a hosted build, set `VITE_API_BASE_URL` before building. The runtime setting takes precedence.
 
+## Open a stream in the browser
+
+Choose **Open stream** in the header, or tap the chain icon on a phone. Paste an authorized direct HTTPS link ending in `.m3u8`, `.mpd` or `.mp4`, then choose **Play**. Signed query parameters are supported. You can also paste the link into Search to open the same form.
+
+Vesper plays the link directly on your device. It stays out of Vesper’s catalogue, watch history and party invites. The media host sees your request. If the link expires, use **Open another link**. Leave any active party before opening a private stream.
+
+HLS and DASH start in **Auto**. A single MP4 plays at its own resolution. Adaptive playback needs browser support and the video host must allow browser access to playlists and segments. A link to a provider’s web player, including a VidFast embed, won’t work.
+
 ## Watch together
 
 1. Select **Watch party** in the header or the people icon in a streaming video. Choose **Start a party**. Starting from a video pauses it while friends join.

@@ -1,3 +1,5 @@
+import type { StreamLink } from './stream-link.ts'
+
 export type MediaType = 'movie' | 'tv'
 
 export interface Episode {
@@ -36,6 +38,7 @@ export interface RemoteTitle extends Metadata {
 export interface LocalTitle extends Metadata {
   id: string
   local: true
+  stream?: StreamLink
 }
 export type Title = LocalTitle | RemoteTitle
 

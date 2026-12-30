@@ -1,0 +1,64 @@
+#header:has(.expanded) #open-stream span { display:none }
+@media (min-width:661px) and (max-width:720px) {
+  #query { width:38vw }
+}
+@media (max-width:660px) {
+  #header:has(.expanded) #open-stream { display:none }
+}
+@media (max-width:360px) {
+  #header .actions { gap:4px }
+}
+
+#stream-dialog {
+  width:min(434px,calc(100vw - 32px));
+  max-width:none;
+  max-height:calc(100dvh - 32px);
+  overscroll-behavior:contain;
+  border-radius:14px;
+  margin:auto;
+  background:#19191b;
+  box-shadow:0 20px 72px #0008;
+}
+#stream-dialog[open] { animation:stream-open .19s var(--ease-out) }
+@keyframes stream-open {
+  from { opacity:0; transform:translateY(6px) scale(.985) }
+}
+#stream-dialog form { padding:clamp(20px,5vw,30px) }
+.stream-heading { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px }
+#stream-heading { font-size:clamp(25px,6vw,29px); letter-spacing:-.035em; line-height:1.2; font-weight:800 }
+#stream-close {
+  width:44px;
+  height:44px;
+  margin:-6px -10px -6px 0;
+  border-radius:50%;
+  transition:background-color .15s ease, transform .14s var(--ease-out);
+}
+#stream-close svg { width:21px }
+#stream-dialog label { display:block; color:var(--sub); font-size:15px; line-height:1.45; text-wrap:balance }
+#stream-url {
+  display:block;
+  margin-top:16px;
+  width:100%;
+  height:48px;
+  padding:0 13px;
+  background:#0d0d0f;
+  border:1px solid #6a6a6e;
+  border-radius:6px;
+  font-size:16px;
+}
+#stream-url::placeholder { color:#a3a3ab }
+#stream-url:focus { outline:2px solid white; outline-offset:-1px }
+#stream-url[aria-invalid] { border-color:#ff929b; outline-color:#ff929b }
+#stream-dialog p { font-size:14px; line-height:1.45; text-wrap:pretty }
+#stream-error { margin-top:10px; color:#ff929b }
+#stream-dialog .action { width:100%; margin-top:20px; min-height:46px }
+#stream-note { margin-top:14px; color:var(--sub); text-align:center; text-wrap:balance }
+@media (hover:hover) and (pointer:fine) {
+  #stream-close:hover { background:#ffffff19 }
+}
+#stream-dialog button:active { transform:scale(.97) }
+@media (max-height:380px) {
+  #stream-dialog form { padding:16px 22px }
+  #stream-heading { font-size:24px }
+  .stream-heading, #stream-url, #stream-dialog .action, #stream-note { margin-block:6px 0 }
+}

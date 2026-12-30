@@ -3,6 +3,7 @@ import { read, save } from './utils.ts'
 import { languageCode, languageName } from '../server/languages.mjs'
 import { dashMetadata, hlsAudio } from '../server/audio.mjs'
 import { trackSource } from './audio.ts'
+import { directUrl } from './stream-link.ts'
 
 type Json = Record<string,unknown>
 const object = (v: unknown): Json => v && typeof v === 'object' ? v as Json : {}
@@ -179,6 +180,7 @@ export async function season(t: RemoteTitle, n: number, signal: AbortSignal) {
 export interface Stream {
   key: string
   play_url: string
+  direct_play_url?: string
   hd_play_url?: string
   kind: 'hls' | 'dash' | 'file'
   language: string
@@ -252,6 +254,9 @@ export function resolution(data: Json, titleLanguage?: string): Resolution {
     if (!play_url) continue
     const kind = string(s.kind).toLowerCase() || (/\.mpd(?:$|\?)/i.test(play_url) ? 'dash' : /\.m3u8(?:$|\?)/i.test(play_url) ? 'hls' : 'file')
     if (kind !== 'hls' && kind !== 'dash' && kind !== 'file') continue
+    // Only the resolver can opt this source into direct browser delivery.
+    // Never infer permission from a provider's raw URL or the relay's query.
+    const direct = directUrl(s.direct_play_url)?.href
     const providerName = provider(string(s.providerName) || string(s.provider))
     const height = positive(s.height) || positive(string(s.quality).match(/^(\d+)p?$/i)?.[1])
     const server = string(s.server) || providerName || 'Server ' + (streams.length+1)
@@ -259,6 +264,7 @@ export function resolution(data: Json, titleLanguage?: string): Resolution {
     const label = languageName(code) || string(s.language) || 'Unknown language'
     streams.push({
       kind, play_url, key: string(s.key) || [providerName, server, s.language, kind,play_url].join('|'),
+      ...(direct && direct !== play_url ? {direct_play_url:direct} : {}),
       hd_play_url:kind === 'hls' ? playbackUrl(s.hd_play_url) || undefined : undefined,
       width:positive(s.width), bandwidth:positive(s.bandwidth),
       server, providerName, height, language:label, language_code:code, audioChecked:s.audio_checked === true,

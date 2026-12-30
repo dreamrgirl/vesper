@@ -1,5 +1,6 @@
 import { dashModule, hlsModule } from './assets.ts'
 import type { SourceStatus, Stream } from './api.ts'
+import type { StreamLink } from './stream-link.ts'
 import { isFullHD, type Dimensions } from './quality.ts'
 import { languageName, pixels } from '../server/languages.mjs'
 import { initialSource, language, orderedSources, trackCode, trackSource, type AudioChoice } from './audio.ts'
@@ -56,6 +57,7 @@ export class StreamingSession {
   private upgrade?: {index:number, size:Dimensions, useLower:boolean}
   private lower = new Map<string,Dimensions>()
   private useLower = false
+  unsupported?: 'HLS' | 'DASH'
   actual?: Dimensions
   rejectedResolution?: Dimensions
   levels: Dimensions[] = []
@@ -63,6 +65,9 @@ export class StreamingSession {
   private dashStartKbps?: number
   private binding?: AbortController
   private attempted = new Set<string>()
+  private failedDirect = new Set<string>()
+  private activeDirect = false
+  private pasted = false
   private complete = false
   private rejectedByManifest = false
   private preferredLanguage?: string
@@ -82,10 +87,25 @@ export class StreamingSession {
     this.events = events
   }
 
+  // A pasted link is a deliberate single-source selection. It never goes
+  // through the resolver, including on failure or a language change.
+  openLink({url, kind}: StreamLink) {
+    this.pasted = this.complete = true
+    this.best = false
+    this.streams.push({
+      key:'link', kind, play_url:url, providerName:'Direct link',
+      server:kind === 'file' ? 'MP4' : kind.toUpperCase(),
+      language:'Default audio', language_code:'', original:null,
+    })
+    this.choose(0)
+  }
+
+  get isLink() { return this.pasted }
+  get usingDirect() { return this.activeDirect }
   get current() { return this.streams[this.index] }
   get qualities() { return qualityChoices(this.streams,this.index,this.levels) }
-  get automatic() { return !this.best && !this.minimumHD && !this.height }
-  get audioUnavailable() { return !!this.streams.length && this.state === 'failed' && !this.streams.some(s => s.original === true) }
+  get automatic() { return !(this.pasted && this.current?.kind === 'file') && !this.best && !this.minimumHD && !this.height }
+  get audioUnavailable() { return !this.pasted && !!this.streams.length && this.state === 'failed' && !this.streams.some(s => s.original === true) }
   get originalName() { return languageName(this.original) }
   private get requiresHD() { return this.minimumHD || this.manualHD || (this.best && !this.useLower) }
   private manualHD = false
@@ -268,6 +288,7 @@ export class StreamingSession {
     clearTimeout(this.timer)
     this.binding?.abort()
     this.binding = undefined
+    this.activeDirect = false
     this.engine?.destroy()
     this.engine = undefined
     this.video.pause()
@@ -292,6 +313,7 @@ export class StreamingSession {
         this.lower.set(s.key,{width:s.width || 0,height:s.height})
     }
     this.height = height
+    this.unsupported = undefined
     this.actual = undefined
     this.levels = []
     this.attempted.add(this.sourceKey(this.current))
@@ -301,6 +323,9 @@ export class StreamingSession {
     const v = this.video
     v.removeAttribute('crossorigin')
     const source = this.current
+    const direct = source.direct_play_url && !this.failedDirect.has(source.direct_play_url)
+      ? source.direct_play_url : undefined
+    this.activeDirect = !!direct
     let nativeHD = false
     let nativeTracks = source.kind === 'file'
     let wrongAudio = false
@@ -310,6 +335,13 @@ export class StreamingSession {
     const fail = () => queueMicrotask(() => {
       if (signal.aborted || this.stopped) return
       this.capture()
+      // If a browser can't fetch or decode the provider's direct source,
+      // try the very same track via its regular route once for this session.
+      if (direct && !this.unsupported) {
+        this.failedDirect.add(direct)
+        this.attach(index,height)
+        return
+      }
       if (nativeHD && !wrongAudio) {
         this.attach(index,height,{native:false})
         return
@@ -339,8 +371,8 @@ export class StreamingSession {
       this.detach()
       this.tryAnother()
     })
-    // Only leave a stalled source for an alternate rendition or an untried
-    // copy in the same audio language.
+    // Only leave a stall for the regular route, another rendition or an
+    // untried source in the same audio language.
     let stalled = 0
     const clearStall = () => { clearTimeout(stalled); stalled = 0 }
     const watchStall = () => {
@@ -350,10 +382,10 @@ export class StreamingSession {
         stalled = 0
         if (signal.aborted || v.ended || v.readyState >= 3 ||
             (this.state === 'ready' ? v.paused : !this.playWhenReady)) return
-        if (Math.abs(v.currentTime - at) < .1 && ((this.requiresHD && nextRendition !== undefined) ||
+        if (Math.abs(v.currentTime - at) < .1 && (direct || (this.requiresHD && nextRendition !== undefined) ||
             this.streams.some(s => !this.attempted.has(this.sourceKey(s)) && language(s) === this.preferredLanguage))) fail()
         else watchStall()
-      },8000)
+      },direct && this.state === 'loading' ? 5000 : 8000)
     }
     signal.addEventListener('abort',clearStall,{once:true})
     v.addEventListener('waiting',watchStall,{signal})
@@ -368,7 +400,7 @@ export class StreamingSession {
       if (!v.error) return
       // Some external MP4 hosts permit playback but deny Web Audio. Retry
       // once without CORS, keeping regular audio and the same server.
-      if (v.crossOrigin && source.kind === 'file' && !fallback?.plain &&
+      if (!direct && v.crossOrigin && source.kind === 'file' && !fallback?.plain &&
           v.readyState === 0 && v.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
         this.attach(index,height,{plain:true})
       } else fail()
@@ -380,7 +412,7 @@ export class StreamingSession {
       if (!list?.length) return
       const tracks = Array.from(list)
       const code = (track: NativeTrack) => trackCode(track.language,track.label)
-      if (!this.confirmAudio(tracks.map(code))) {
+      if (!this.confirmAudio(tracks.map(code),tracks.find(t => t.enabled)?.language)) {
         wrongAudio = true
         fail()
         return
@@ -439,7 +471,8 @@ export class StreamingSession {
     v.addEventListener('resize',() => { decoded = undefined; sample(); verify() },{signal})
     v.addEventListener('loadedmetadata',sample,{signal})
     for (const event of ['loadedmetadata','loadeddata','canplay']) v.addEventListener(event,verify,{signal})
-    const { kind, play_url } = source
+    const { kind } = source
+    const play_url = direct ?? source.play_url
     if (kind === 'file') {
       if (!fallback?.plain && typeof AudioContext === 'function') v.crossOrigin = 'anonymous'
       v.src = play_url
@@ -450,21 +483,25 @@ export class StreamingSession {
         return
       }
       nativeTracks = true
-      nativeHD = Boolean(fallback?.native !== false && this.requiresHD && source.hd_play_url && source.hd_play_url !== play_url)
+      nativeHD = Boolean(!direct && fallback?.native !== false && this.requiresHD && source.hd_play_url && source.hd_play_url !== play_url)
       v.src = nativeHD ? source.hd_play_url! : play_url
     },fallback?.rendition ?? 0,next => { nextRendition = next }).catch(fail)
   }
 
   // Manifest tags are stronger evidence than a provider's summary. A
   // conflicting track may be offered explicitly, never played as the original.
-  private confirmAudio(tags: string[]) {
+  private confirmAudio(tags: string[], defaultTrack?: string) {
     const codes = [...new Set(tags.filter(Boolean))]
     if (!codes.length) return true
     const current = this.current
     const desired = current.language_code
     const matches = codes.includes(desired)
+    // A provider's alternate URL may be out of date. Do not overwrite the
+    // original track's language before trying its normal route.
+    if (this.activeDirect && desired && !matches) return false
     if (!matches) {
-      const code = codes.includes(this.original) ? this.original : codes[0]
+      const preferred = this.pasted ? trackCode(defaultTrack) : this.original
+      const code = codes.includes(preferred) ? preferred : codes[0]
       this.streams[this.index] = trackSource(current,code,this.original)
       if (!desired) this.preferredLanguage = code
     }
@@ -487,7 +524,7 @@ export class StreamingSession {
     if (signal.aborted) return
     if (!Hls.isSupported()) {
       if (this.video.canPlayType('application/vnd.apple.mpegurl')) native()
-      else fail()
+      else { this.unsupported = 'HLS'; fail() }
       return
     }
     const wanted = this.current.language_code
@@ -566,7 +603,8 @@ export class StreamingSession {
       if (signal.aborted) return
       const audio = hls.allAudioTracks
       const code = (t: typeof audio[number]) => trackCode(t.lang,t.name)
-      if (!this.confirmAudio(audio.map(code))) { fail(); return }
+      const primary = audio.find(t => t.default)
+      if (!this.confirmAudio(audio.map(code),primary && code(primary))) { fail(); return }
       const matches = audio.filter(t => code(t) === this.current.language_code)
       const choices = hls.levels.map((level,index) => ({level,index}))
         .filter(({level}) => !matches.length || !level.audioGroupIds?.length ||
@@ -597,6 +635,13 @@ export class StreamingSession {
   }
 
   private async dash(url: string, signal: AbortSignal, fail: () => void, skipped: string[]) {
+    // The bundled dash.js player can throw again during teardown if it
+    // never initialized. Check all three MSE implementations before creating it.
+    if (!['MediaSource','ManagedMediaSource','WebKitMediaSource'].some(key => typeof Reflect.get(window,key) === 'function')) {
+      this.unsupported = 'DASH'
+      fail()
+      return
+    }
     const {MediaPlayer} = await dashModule()
     if (signal.aborted) return
     const dash = MediaPlayer().create()
@@ -662,9 +707,9 @@ export class StreamingSession {
     dash.on(MediaPlayer.events.STREAM_INITIALIZED,() => {
       if (signal.aborted) return
       const audio = dash.getTracksFor('audio')
-      if (!this.confirmAudio(audio.map(code))) { fail(); return }
-      const chosen = audio.find(t => code(t) === this.current.language_code)
       const current = dash.getCurrentTrackFor('audio')
+      if (!this.confirmAudio(audio.map(code),current ? code(current) : undefined)) { fail(); return }
+      const chosen = audio.find(t => code(t) === this.current.language_code)
       if (chosen && (!current || code(current) !== this.current.language_code)) dash.setCurrentTrack(chosen,true)
       const representations = dash.getRepresentationsByType('video')
       this.variants([...advertised,...representations])

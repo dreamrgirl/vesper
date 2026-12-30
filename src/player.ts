@@ -32,7 +32,7 @@ const numericPref = (key: string, fallback: number, max: number) => {
 export class Player {
   readonly host: HTMLDialogElement
   readonly close: () => void
-  readonly chooseFile: () => void
+  readonly chooseMedia: (kind: 'file' | 'stream') => void
   private title!: Title
   private ep?: Episode
   private video!: HTMLVideoElement
@@ -100,7 +100,7 @@ export class Player {
   private restoring = false
   private hostAway = false
 
-  constructor(host: HTMLDialogElement, close: () => void, chooseFile: () => void, party: Party, room: ReturnType<typeof partyControls>) {
+  constructor(host: HTMLDialogElement, close: () => void, chooseMedia: (kind: 'file' | 'stream') => void, party: Party, room: ReturnType<typeof partyControls>) {
     this.host = host
     this.party = party
     this.room = room
@@ -108,7 +108,7 @@ export class Player {
     this.stage.className = 'player-stage'
     host.replaceChildren(this.stage)
     this.close = close
-    this.chooseFile = chooseFile
+    this.chooseMedia = chooseMedia
     desktop?.addEventListener('message',this.windowChanged)
   }
 
@@ -121,7 +121,7 @@ export class Player {
 
   open(title: Title, episode?: Episode, restart = false, followRoom = false) {
     const keepFill = title === this.title && this.host.classList.contains('fill')
-    if (this.video) this.unload()
+    if (this.video) this.unload(title === this.title)
     if (title !== this.title) {
       this.preferredAudio = undefined
       this.preferredSubtitle = undefined
@@ -144,7 +144,7 @@ export class Player {
     this.failedSeasons.clear()
     this.resolving = !title.local
     this.checkingCaptions = this.captionChecked = this.autoCaptionTried = false
-    this.host.className = title.local ? 'local-player' : 'stream-player'
+    this.host.className = title.local && !title.stream ? 'local-player' : 'stream-player'
     this.stage.innerHTML = controls(title, episode, !!document.pictureInPictureEnabled)
     if (keepFill) this.fill(true)
     this.video = this.el('video')
@@ -172,7 +172,7 @@ export class Player {
     this.updateFull()
     this.wake()
     this.buffer()
-    if (title.local) {
+    if (title.local && !title.stream) {
       const file = episode?.file ?? title.file
       if (!file) { this.error(); return }
       v.addEventListener('loadedmetadata',() => {
@@ -184,9 +184,11 @@ export class Player {
       v.src = this.objectURL
       this.play()
     } else {
-      this.room.update()
-      this.partyControls()
-      this.party.status('loading')
+      if (!title.local) {
+        this.room.update()
+        this.partyControls()
+        this.party.status('loading')
+      }
       if (this.party.host && !followRoom) this.sendTime(at,false)
       this.streaming = new StreamingSession(v,at,{
         plainVideo: () => this.plainVideo(),
@@ -220,7 +222,8 @@ export class Player {
         failed: () => this.error(),
         notice: text => this.notice(text),
       })
-      void this.resolve(title,signal)
+      if (title.local) this.streaming.openLink(title.stream!)
+      else void this.resolve(title,signal)
     }
   }
 
@@ -473,7 +476,7 @@ export class Player {
     listen('seeked', () => { this.buffer(false); this.updateTime() })
     listen('volumechange', () => this.updateVolume())
     listen('ended', () => this.end())
-    listen('error', () => { if (this.title.local) this.error() })
+    listen('error', () => { if (this.title.local && !this.title.stream) this.error() })
     if (!this.title.local) {
       let queued = 0
       const changed = () => {
@@ -917,7 +920,7 @@ export class Player {
         this.panel.innerHTML = speedMenu(this.video.playbackRate)
         break
       case 'keys':
-        this.panel.innerHTML = shortcutMenu(!this.title.local)
+        this.panel.innerHTML = shortcutMenu(!!this.streaming)
         break
     }
   }
@@ -1006,7 +1009,8 @@ export class Player {
       case 'servers': this.openMenu('audio'); return
       case 'retry-season': void this.loadSeason(this.season); this.renderMenu(); return
       case 'back': this.close(); return
-      case 'open': this.chooseFile(); return
+      case 'open': this.chooseMedia('file'); return
+      case 'open-stream': this.chooseMedia('stream'); return
       case 'toggle': this.toggle(); break
       case 'mute': this.mute(); break
       case 'rewind': this.skip(-10); break
@@ -1156,9 +1160,22 @@ export class Player {
     const rejected = this.streaming?.rejectedResolution
     this.el('.error h2').textContent = checking ? 'Checking more providers' :
       audioUnavailable ? 'Choose audio' : hdUnavailable ? '1080p unavailable' : 'Can’t play this video'
-    this.el('.error p').textContent = this.title.local
-      ? 'The file may be damaged or use an unsupported codec. Try an H.264 MP4 or a WebM file.'
-      : checking ? 'Playback will start if an original audio track becomes available.'
+    if (this.title.local) {
+      const unsupported = this.streaming?.unsupported
+      this.el('.error p').textContent = !this.title.stream
+        ? 'The file may be damaged or use an unsupported codec. Try an H.264 MP4 or a WebM file.'
+        : unsupported ? 'This browser can’t play ' + unsupported + '. Try a direct MP4 link or another browser.'
+        : hdUnavailable ? 'This stream can’t play at 1080p or higher. Try allowing lower quality.'
+        : 'The link may have expired, or the host may block browser playback. Try a fresh direct link.'
+      const another = this.host.querySelector<HTMLElement>('[data-do="open-stream"]')
+      if (another) {
+        this.el('[data-do="allow-lower"]').hidden = !hdUnavailable
+        this.el('[data-do="retry"]').hidden = !!unsupported
+        another.className = 'action ' + (unsupported ? 'primary' : 'secondary')
+      }
+      return
+    }
+    this.el('.error p').textContent = checking ? 'Playback will start if an original audio track becomes available.'
       : audioUnavailable ? 'No provider confirmed ' + (original ? 'the original ' + original + ' audio' : 'the original audio') + '. Choose a track to play.'
       : hdUnavailable ? 'No server could play this audio at 1080p or higher.' +
         (rejected ? ' A server supplied ' + rejected.width + ' × ' + rejected.height + '.' : '')
@@ -1188,8 +1205,9 @@ export class Player {
     clearTimeout(this.noticeTimer)
     this.noticeTimer = window.setTimeout(() => { el.hidden = true },2300)
   }
-  private unload() {
+  private unload(retry = false) {
     this.remember()
+    if (!retry && this.title.local && this.title.stream) subtitleFiles.delete(positionKey(this.title,this.ep))
     this.hidePreview()
     this.abort.abort()
     this.mediaEvents.abort()

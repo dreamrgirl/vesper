@@ -16,6 +16,8 @@ The suite builds a synthetic moving video with quiet noise in `.dev/media`. It c
 
 [Quality tests](quality.spec.mjs) check the first media requests, misleading labels, stream changes, delayed HD results, widescreen display and explicit lower-quality playback. A simulated native-only browser checks the choice of HLS URL. [Relay tests](../server/server.test.mjs) check the filtered playlist over HTTP. These tests do not exercise the iOS system decoder.
 
+[Direct stream tests](stream-link.spec.mjs) use a second loopback origin for video. They check private playback, signed query strings, fallback between routes, unsupported DASH recovery, watch-party isolation, and phone fullscreen. [URL tests](stream-link.test.mjs) cover invalid schemes, credentials and embedded players.
+
 [Streaming tests](streaming.spec.mjs) check decoded video height, play position, pause state, speed, source selection, retries, failures, stale responses, server and subtitle preference across episodes, saved cards and settings. The other browser checks cover browsing, keyboard shortcuts, local files, accessibility, phone controls and subtitle placement. Use `npm.cmd run test:unit` to run domain tests alone. Set `$env:BROWSER='msedge'` for Edge.
 
 ## Live catalogue and native app

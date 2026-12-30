@@ -32,6 +32,7 @@
             <button id="clear" class="icon-button" aria-label="Close search" hidden></button>
           </div>
           <button id="party-entry" class="open-file" aria-haspopup="dialog" aria-controls="party" aria-label="Watch party" title="Watch party"><span>Watch party</span></button>
+          <button id="open-stream" class="open-file" aria-haspopup="dialog" aria-controls="stream-dialog" aria-label="Open stream" title="Open stream"><span>Open stream</span></button>
           <button id="open" class="open-file" aria-label="Open local video files" title="Open local video files (Ctrl+O)"><span>Open file</span></button>
         </div>
       </header>
@@ -41,6 +42,19 @@
         <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
       </footer>
     </div>
+    <dialog id="stream-dialog" aria-labelledby="stream-heading">
+      <form autocomplete="off" novalidate>
+        <div class="stream-heading">
+          <h2 id="stream-heading">Open stream</h2>
+          <button type="button" id="stream-close" aria-label="Close"></button>
+        </div>
+        <label for="stream-url">Paste a direct HLS, DASH or MP4 link.</label>
+        <input type="url" id="stream-url" placeholder="https://cdn.test/film.m3u8" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="stream-error stream-note" autofocus required>
+        <p id="stream-error" role="alert" hidden></p>
+        <button type="submit" class="action primary">Play</button>
+        <p id="stream-note">Only on this device. Vesper won’t save the link.</p>
+      </form>
+    </dialog>
     <dialog id="connection" aria-labelledby="connection-heading">
       <form>
         <h2 id="connection-heading">Connection settings</h2>

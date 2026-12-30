@@ -32,8 +32,13 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean) {
   <div class="feedback" aria-hidden="true" hidden></div>
   <div class="error" role="alert" hidden>
     ${icon('video')}<h2>Can’t play this video</h2><p></p>
-    ${t.local ? '<button class="action primary" data-do="open">' + icon('folder') + 'Open another file</button>'
-      : '<div class="cta"><button class="action primary" data-do="retry">Retry</button><button class="action secondary" data-do="allow-lower" hidden>Allow lower quality</button><button class="action secondary" data-do="servers" hidden>Audio &amp; servers</button></div>'}
+    ${t.local && !t.stream ? '<button class="action primary" data-do="open">' + icon('folder') + 'Open another file</button>'
+      : `<div class="cta">
+        <button class="action primary" data-do="retry">Retry</button>
+        <button class="action secondary" data-do="allow-lower" hidden>Allow lower quality</button>
+        ${t.local ? '<button class="action secondary" data-do="open-stream">Open another link</button>'
+          : '<button class="action secondary" data-do="servers" hidden>Audio &amp; servers</button>'}
+      </div>`}
   </div>
   <div class="player-top chrome">
     ${control('back','back','Back to browse')}
@@ -78,7 +83,7 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean) {
         ${ep ? control('episodes','episodes','Episodes (E)',true) : ''}
         ${control('audio','audio',t.local ? 'Audio (A)' : 'Audio &amp; servers (A)',true)}
         ${control('captions','captions','Subtitles (C)',true)}
-        ${t.local ? '' : control('quality','quality','Video quality (Q)',true)}
+        ${t.local && !t.stream ? '' : control('quality','quality','Video quality (Q)',true)}
         ${control('speed','speed','Playback speed',true)}
         ${pip ? control('pip','pip','Picture in picture (P)') : ''}
         ${control('full','expand','Full screen (F)')}
@@ -155,10 +160,11 @@ export function audioMenu(session: StreamingSession | undefined, mode: Boost, av
   const buttons = orderedSources(session.streams).map(({s,i}) => {
     const selected = session.index === i && session.state !== 'failed'
     const source = [s.providerName, s.server !== s.providerName && s.server !== 'main' ? s.server : '',
+      selected && s.direct_play_url ? (session.usingDirect ? 'Direct' : 'Standard route') : '',
       s.height ? 'Up to ' + resolutionLabel({width:s.width || 0,height:s.height}) : '',
       s.bandwidth ? (s.bandwidth/1_000_000).toFixed(1) + ' Mbps' : ''].filter(Boolean)
     const label = s.language + (s.original === true ? ' · Original' : s.original === false ? ' · Dub' :
-      s.language === 'Unknown language' ? '' : ' · Unverified')
+      session.isLink || s.language === 'Unknown language' ? '' : ' · Unverified')
     return `<button data-do="source-${i}" aria-pressed="${selected}">
       <span>${esc(label)}<small>${esc(source.join(' · '))}</small></span>${selected ? icon('check') : ''}
     </button>`
@@ -175,7 +181,8 @@ export function audioMenu(session: StreamingSession | undefined, mode: Boost, av
   const progress = summary('Checking providers…',session.status?.pending) +
     [...failures].map(([reason,names]) => summary(reason,names)).join('')
   const empty = session.state === 'failed' ? 'No servers available' : 'Looking for servers…'
-  return '<h3>Audio &amp; servers</h3>' + boost + '<div class="choice">' + note + buttons +
+  const heading = session.isLink ? 'Audio' : 'Audio &amp; servers'
+  return '<h3>' + heading + '</h3>' + boost + '<div class="choice">' + note + buttons +
     (progress ? '<div role="status">' + progress + '</div>' : buttons ? '' : '<p class="option-status">' + empty + '</p>') + '</div>'
 }
 
@@ -183,6 +190,10 @@ export function qualityMenu(session: StreamingSession) {
   const fixed = session.qualities
   const active = session.height
   const actual = session.actual
+  if (session.isLink && session.current?.kind === 'file') {
+    const label = actual ? resolutionLabel(actual) + ' · ' + actual.width + ' × ' + actual.height : 'MP4'
+    return '<h3>Video quality</h3><p class="option-status">' + label + '<small>This file has one resolution.</small></p>'
+  }
   const buttons = fixed.map(q =>
     option((q.advertised ? 'Up to ' : '') + resolutionLabel(q),'quality-' + q.height,q.height === active)).join('')
   return '<h3>Video quality</h3><div class="choice">' +

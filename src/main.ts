@@ -4,6 +4,8 @@ import './responsive.css'
 import './player.css'
 import './network.css'
 import './party.css'
+import './stream.css'
+import { streamDialog } from './open-stream.ts'
 import * as api from './api.ts'
 import { titleKey, episodeAt, type Title, type LocalTitle, type RemoteTitle, type Episode } from './catalog.ts'
 import { Party } from './party.ts'
@@ -28,6 +30,8 @@ const files = required<HTMLInputElement>('#files')
 const clear = required<HTMLButtonElement>('#clear')
 const find = required<HTMLButtonElement>('#find')
 const open = required<HTMLButtonElement>('#open')
+const link = required<HTMLButtonElement>('#open-stream')
+const stream = streamDialog(title => start(title,undefined,true))
 const dropzone = required('.dropzone')
 const toast = required('#toast')
 const local: LocalTitle[] = []
@@ -44,6 +48,7 @@ let opener: HTMLElement | null = null
 required('.brand').innerHTML = logo
 find.innerHTML = icon('search')
 open.insertAdjacentHTML('afterbegin', icon('folder'))
+link.insertAdjacentHTML('afterbegin', icon('link'))
 clear.innerHTML = icon('close')
 files.accept = videoTypes + ',.srt,.vtt'
 const known = new Map<string,RemoteTitle>(storedCards().map(t => [titleKey(t),t]))
@@ -162,7 +167,7 @@ function loadPage(more = false, debounce = false) {
       listState = 'error'
     }
     render(more)
-    if (playFirst && !player && !details.open && !connection.open && !room.dialog.open) browse.querySelector<HTMLButtonElement>('.tile-play')?.click()
+    if (playFirst && !player && !details.open && !connection.open && !room.dialog.open && !stream.open) browse.querySelector<HTMLButtonElement>('.tile-play')?.click()
     playFirst = false
   }
   if (debounce) searchTimer = window.setTimeout(fetchPage,220)
@@ -293,12 +298,13 @@ function start(t: Title, ep?: Episode, restart = false, followRoom = false) {
   infoRequest.abort()
   details.close()
   details.innerHTML = ''
-  if (!player) player = new Player(screen,closeOverlay,() => files.click(),party,room)
+  if (!player) player = new Player(screen,closeOverlay,kind => kind === 'stream' ? showStream() : files.click(),party,room)
   player.open(t,ep ?? resumeEpisode(t),restart,followRoom)
 }
 
 party.onchange = event => {
   const entering = event === 'joined' || event === 'restored'
+  if (entering && stream.open) stream.close()
   const { media } = party.clock
   if ((entering || event === 'state') && (party.guest || event === 'restored')) {
     if (media) {
@@ -426,9 +432,33 @@ details.addEventListener('click', e => {
   if (e.target === details) closeOverlay()
 })
 
+function showStream(value = '') {
+  playFirst = false
+  if (party.code) { notify('Leave the watch party to open a private stream.'); return }
+  stream.show(value)
+}
+link.addEventListener('click', () => showStream())
+// Pasting a signed link into Search shouldn't send it to the catalogue API.
+query.addEventListener('paste',event => {
+  const text = event.clipboardData?.getData('text/plain').trim()
+  if (!text || !/^https?:\/\//i.test(text)) return
+  event.preventDefault()
+  showStream(text)
+})
+
 find.addEventListener('click', () => showSearch(true))
 clear.addEventListener('click', () => { showSearch(false); loadPage(); find.focus() })
-query.addEventListener('input', () => loadPage(false,true))
+query.addEventListener('input', () => {
+  // Mobile keyboards, autofill and drops may insert a URL without a paste event.
+  const value = query.value.trim()
+  if (/^https?:\/\//i.test(value)) {
+    query.value = ''
+    loadPage()
+    showStream(value)
+    return
+  }
+  loadPage(false,true)
+})
 query.addEventListener('keydown', e => {
   if (e.key === 'Enter' && query.value.trim()) {
     if (listState === 'loading') playFirst = true
@@ -456,7 +486,7 @@ const enter = entrance(() => {
   if (document.activeElement === document.body) browse.querySelector<HTMLButtonElement>('.primary')?.focus({preventScroll:true})
 })
 document.addEventListener('keydown', event => {
-  if (!hasEntered || event.defaultPrevented || connection.open || room.dialog.open) return
+  if (!hasEntered || event.defaultPrevented || connection.open || room.dialog.open || stream.open) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
     event.preventDefault()
     if (party.code) room.show()
@@ -485,6 +515,7 @@ document.addEventListener('keydown', event => {
 
 window.addEventListener('scroll', () => header.classList.toggle('scrolled', scrollY > 22), {passive:true})
 window.addEventListener('popstate', () => {
+  if (stream.open) stream.close()
   if (room.dialog.open && !(party.guest && !party.clock.media && !player)) room.dialog.close()
   if (player || details.open) {
     dismiss()
