@@ -1,3 +1,5 @@
+import { hlsAudio } from './audio.mjs';
+
 // HLS master playlist → best resolution / bitrate, so streams can be ranked by quality
 // without downloading any media.
 //
@@ -64,7 +66,8 @@ export async function hlsQuality(url, headers, timeoutMs = 1500) {
     const q = parseMaster(text);
     if (!q.height) q.height = inferHeight(url);
     if (!q.width && q.height) q.width = Math.round((q.height * 16) / 9);
-    return q.height || q.bandwidth ? q : null;
+    q.audio_tracks = hlsAudio(text);
+    return q.height || q.bandwidth || q.audio_tracks.length ? q : null;
   } catch {
     return null;
   }

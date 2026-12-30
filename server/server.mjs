@@ -1,29 +1,24 @@
-// Vesper: static files, media API and watch parties on one port.
+// Kino server: static files + tiny API. No framework, no build step.
 //
 // Speed model:
 //   - every provider is asked in parallel, each with its own deadline
 //   - metadata + resolves + captions are cached in memory (TTL well under URL expiry)
 //   - identical concurrent requests share one in-flight promise
 //   - captions are fetched on their own deadline and never block playback
-//   - optional next-episode lookups are disabled on Render by default
-// keep the Playwright browser inside node_modules so build-time and runtime see the same path
-process.env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH || '0';
-
+//   - after resolving an episode, the next one is warmed in the background
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { providers } from './providers/index.mjs';
 import { getSession } from './dash.mjs';
 import { cached, get, set, stats as cacheStats, withTimeout } from './cache.mjs';
-import { resolutionQueue } from './resolution.mjs';
 import { collectCaptions, mergeCaptions } from './captions.mjs';
-import { hlsQuality, inferHeight, isHd, nativeHdMaster } from './quality.mjs';
+import { hlsQuality, inferHeight, isHd } from './quality.mjs';
 import * as prefetch from './prefetch.mjs';
-import { attachParties } from './party.mjs';
 import * as vidcore from './providers/vidcore.mjs';
 import * as subs from './subs-fallback.mjs';
+import { slowProviders } from './providers/slow.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -31,10 +26,6 @@ const DIST = path.join(ROOT, 'dist');
 const PORT = Number(process.env.PORT || 8787);
 const TMDB_KEY = process.env.TMDB_KEY || '4e44d9029b1270a757cddc766a1bcb63';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-// On Render (512 MB) the browser path is slower and only one browser fits: wait longer for
-// vidrock and skip the VidCore filler unless it is explicitly enabled.
-const ON_RENDER = process.env.RENDER === 'true' || process.env.RENDER === '1';
-if (ON_RENDER && process.env.VIDCORE === undefined) process.env.VIDCORE = '0';
 
 const TTL = {
   tmdb: 10 * 60_000,
@@ -94,24 +85,23 @@ const originFor = (url) => {
 };
 // media playlists seen by the proxy: id -> { segs, headers }
 const playlists = new Map();
-// The pipeline observes browser backpressure and cancels the reader on disconnect.
-async function relayMedia(req, res, response, cacheControl, type) {
-  if (!response.ok || /no-cache|no-store/i.test(response.headers.get('cache-control') || '')) cacheControl = 'no-store';
-  const out = { ...cors, 'cache-control': cacheControl, 'accept-ranges': 'bytes',
-    'content-type': type || response.headers.get('content-type') || 'application/octet-stream' };
-  if (!response.headers.has('content-encoding')) {
-    for (const key of ['content-length', 'content-range']) {
-      const value = response.headers.get(key);
-      if (value) out[key] = value;
+const LOOKAHEAD = 6;
+
+function sendBuffer(res, buf, rangeHeader, contentType, extra = {}) {
+  if (rangeHeader) {
+    const m = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+    if (m) {
+      const start = m[1] ? Number(m[1]) : 0;
+      const end = m[2] ? Math.min(Number(m[2]), buf.length - 1) : buf.length - 1;
+      if (start <= end && start < buf.length) {
+        res.writeHead(206, { ...cors, ...extra, 'content-type': contentType, 'accept-ranges': 'bytes',
+          'content-range': `bytes ${start}-${end}/${buf.length}`, 'content-length': end - start + 1 });
+        return res.end(buf.subarray(start, end + 1));
+      }
     }
   }
-  if (!res.destroyed) res.writeHead(response.status, out);
-  if (req.method === 'HEAD' || !response.body || res.destroyed) {
-    await response.body?.cancel().catch(() => {});
-    return res.end();
-  }
-  try { await pipeline(response.body, res); }
-  catch { res.destroy(); }
+  res.writeHead(200, { ...cors, ...extra, 'content-type': contentType, 'accept-ranges': 'bytes', 'content-length': buf.length });
+  res.end(buf);
 }
 
 const proxyFor = (u, origin) => `/api/proxy?url=${encodeURIComponent(u)}${origin ? '&o=' + encodeURIComponent(origin) : ''}`;
@@ -140,19 +130,30 @@ async function serveDash(req, res, url) {
 
     // DASH segments are numbered; prefetch the next few of the same stream
     const cm = CHUNK.exec(m[2]);
-    if (cm && req.method === 'GET' && !req.headers.range) {
+    if (cm) {
       const num = Number(cm[2]);
       const next = [];
-      if (!url.search) for (let k = 1; k <= 2; k++) next.push(sess.base + cm[1] + '-' + String(num + k).padStart(cm[2].length, '0') + cm[3]);
-      const segment = await prefetch.get(target, segHeaders, next);
-      if (segment) {
+      for (let k = 1; k <= 6; k++) next.push(sess.base + cm[1] + '-' + String(num + k).padStart(cm[2].length, '0') + cm[3]);
+      const buf = await prefetch.get(target, segHeaders).catch(() => null);
+      if (buf) {
+        prefetch.warm(next, segHeaders);
         const type = cm[1].includes('audio') || /stream3/.test(cm[1]) ? 'audio/mp4' : 'video/iso.segment';
-        return relayMedia(req, res, segment, 'private, max-age=60', type);
+        return sendBuffer(res, buf, req.headers.range, type, { 'cache-control': 'private, max-age=60' });
       }
     }
 
-    const r = await fetch(target, { headers, method: req.method === 'HEAD' ? 'HEAD' : 'GET' });
-    return relayMedia(req, res, r, 'private, max-age=30');
+    const r = await fetch(target, { headers });
+    const out = { ...cors, 'cache-control': 'private, max-age=30', 'accept-ranges': 'bytes', 'content-type': r.headers.get('content-type') || 'application/octet-stream' };
+    for (const k of ['content-length', 'content-range']) { const v = r.headers.get(k); if (v) out[k] = v; }
+    res.writeHead(r.status, out);
+    if (req.method === 'HEAD' || !r.body) return res.end();
+    const reader = r.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!res.write(value)) await new Promise((r2) => res.once('drain', r2));
+    }
+    return res.end();
   } catch (e) {
     res.writeHead(502, cors); return res.end(String(e.message || e));
   }
@@ -161,8 +162,8 @@ async function serveDash(req, res, url) {
 // ---------- resolve pipeline ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function resolveKey({ type, tmdbId, season, episode, orig }) {
-  return `resolve:${type}:${tmdbId}:${season}:${episode}:${orig || ''}`;
+function resolveKey({ type, tmdbId, season, episode }) {
+  return `resolve:${type}:${tmdbId}:${season}:${episode}`;
 }
 
 /** Enrich raw provider streams: quality probe, playable url, original-language flag, order. */
@@ -175,26 +176,23 @@ function orderStreams(streams) {
   return streams;
 }
 
-async function measureQuality(streams) {
+async function enrich(streams, ctx) {
+  const origCode = ctx.orig || null;
   await Promise.all(streams.map(async (s) => {
-    if (s.kind !== 'hls') return;
+    if (s.kind !== 'hls' || s.height) return;
     const headers = { 'User-Agent': UA, ...(s.origin ? { Referer: s.origin + '/', Origin: s.origin } : {}) };
-    const q = await cached('q:' + (s.origin || '') + ':' + s.url, TTL.quality, () => hlsQuality(s.url, headers, 1200));
-    s.height = (q && q.height) || s.height || inferHeight(s.url) || null;
+    const q = await cached('q:' + s.url, TTL.quality, () => hlsQuality(s.url, headers, 1200));
+    s.height = (q && q.height) || inferHeight(s.url) || null;
     if (q && q.width) s.width = q.width;
-    else if (s.height && !s.width) s.width = Math.round((s.height * 16) / 9);
+    else if (s.height) s.width = Math.round((s.height * 16) / 9);
     if (q && q.bandwidth) s.bandwidth = q.bandwidth;
   }));
-}
 
-function prepareStreams(streams, ctx) {
-  const origCode = ctx.orig || null;
   for (const s of streams) {
     s.language = s.language || null;
     s.language_code = s.language_code || null;
     s.original = !s.language_code || !origCode ? null : (s.language_code === origCode ? true : false);
     s.play_url = s.kind === 'dash' ? s.url : proxyFor(s.url, s.origin);
-    if (s.kind === 'hls') s.hd_play_url = s.play_url + '&min_hd=1';
   }
   orderStreams(streams);
 
@@ -228,18 +226,15 @@ function snapshot(state, ctx, started) {
 }
 
 /** Kick every provider off; fill `state` as they land. Caller decides how long to wait. */
-function beginResolve(ctx, playable) {
+function beginResolve(ctx) {
   const state = { streams: [], captionLists: [], errors: [], timings: {} };
   const jobs = providers.map(async (p) => {
     const t0 = Date.now();
     try {
-      const budget = Number(process.env.PROVIDER_BUDGET_MS || (ON_RENDER ? 16000 : 4000));
-      const r = await Promise.race([p.resolve(ctx), sleep(budget).then(() => { throw new Error('timeout'); })]);
-      const sources = prepareStreams(r.streams || [], ctx);
-      state.streams.push(...sources);
+      const r = await Promise.race([p.resolve(ctx), sleep(4000).then(() => { throw new Error('timeout'); })]);
+      const enriched = await withTimeout(enrich(r.streams, ctx), 1400, r.streams);
+      state.streams.push(...enriched);
       if (r.captions && r.captions.length) state.captionLists.push({ source: p.id, items: r.captions });
-      playable(sources);
-      await withTimeout(measureQuality(sources), 1400);
     } catch (e) {
       state.errors.push({ provider: p.id, error: String(e?.message || e) });
     }
@@ -248,11 +243,33 @@ function beginResolve(ctx, playable) {
   // providers with a separate caption endpoint (vidrock) — their own short deadline
   for (const p of providers) {
     if (typeof p.captions !== 'function') continue;
-    jobs.push(withTimeout(p.captions(ctx), 1500, [])
+    withTimeout(p.captions(ctx), 1500, [])
       .then((items) => { if (items && items.length) state.captionLists.push({ source: p.id, items }); })
-      .catch(() => {}));
+      .catch(() => {});
   }
   return { state, done: Promise.all(jobs) };
+}
+
+const slowFilling = new Set();
+
+/** Background: browser-minted providers (VidFast, Videasy, VixSrc, VidSpark, RiveStream).
+ *  They take 10-80 s, so they only ever fill the cache after the fast answer is sent. */
+async function fillSlow(ctx, key) {
+  if (slowFilling.has(key) || process.env.SLOW_PROVIDERS === '0') return;
+  slowFilling.add(key);
+  try {
+    for (const p of slowProviders) {
+      const r = await withTimeout(p.resolve(ctx), 70000, null).catch(() => null);
+      if (!r?.streams?.length) continue;
+      const base = get(key);
+      if (!base) continue;
+      const fresh = r.streams.filter((s) => !base.streams.some((x) => x.url === s.url));
+      if (!fresh.length) continue;
+      const merged = await enrich([...base.streams, ...fresh], ctx);
+      set(key, { ...base, streams: merged }, 300_000);
+      if (process.env.DEBUG) console.log('[slow]', key, p.id, '->', fresh[0].width + 'x' + fresh[0].height);
+    }
+  } catch { /* ignore */ } finally { slowFilling.delete(key); }
 }
 
 const subFilling = new Set();
@@ -284,68 +301,109 @@ async function fillSubs(ctx, key) {
   }
 }
 
-// Optional HD and subtitles are background work. A higher-quality source must
-// never delay the first playable response or restart an existing stream.
-async function finishResolve(ctx, key, full) {
-  if (!full.streams.length) return full;
-  set(key, full, TTL.resolve);
-  if (!full.captions.length) void fillSubs(ctx, key).catch(() => {});
-  if (process.env.VIDCORE === '0' || full.streams.some(isHd)) return full;
-  const extra = (async () => {
-    if (!(await vidcore.available())) return;
-    const result = await vidcore.resolve(ctx);
-    if (!result.streams?.length) return;
-    await measureQuality(result.streams);
+const filling = new Set();
+
+/** Add the HD source and return the merged payload (used by the blocking path). */
+async function gapFillNow(ctx, key) {
+  if (filling.has(key)) return null;
+  filling.add(key);
+  try {
+    if (!(await vidcore.available())) return null;
+    const r = await vidcore.resolve(ctx);
+    if (!r.streams.length) return null;
     const base = get(key);
-    if (!base) return;
-    const streams = prepareStreams([...base.streams, ...result.streams], ctx);
-    const payload = { ...base, streams, timings: { ...base.timings, vidcore: 1 } };
+    if (!base) return null;
+    const merged = await enrich([...base.streams, ...r.streams], ctx);
+    const payload = { ...base, streams: merged, partial: false, timings: { ...(base.timings || {}), vidcore: 1 } };
     set(key, payload, 120_000);
+    if (process.env.DEBUG) console.log('[gapfill-now]', key, '->', merged.map((s) => s.providerName + '/' + (s.height || '-')).join(' '));
     return payload;
-  })();
-  return await withTimeout(extra, Number(process.env.GAPFILL_WAIT_MS || 22000)) || get(key) || full;
+  } catch (e) {
+    if (process.env.DEBUG) console.log('[gapfill-now] failed', e.message);
+    return null;
+  } finally {
+    filling.delete(key);
+  }
 }
 
-const pending = resolutionQueue({ start: beginResolve, snapshot, finish: finishResolve, cached: get });
-function resolveEverything(ctx, { complete = true, force = false, budgetMs } = {}) {
-  return pending(ctx, resolveKey(ctx), {
-    complete, force,
-    budgetMs: budgetMs ?? (complete ? 26000 : Number(process.env.RESOLVE_BUDGET_MS || (ON_RENDER ? 15000 : 2200))),
-  });
+/** Background: add a 1080p stream from the slow HD provider and re-cache the answer. */
+async function gapFill(ctx, key) {
+  if (filling.has(key) || process.env.VIDCORE === '0') return;
+  filling.add(key);
+  try {
+    const avail = await vidcore.available();
+    if (process.env.DEBUG) console.log('[gapfill] start', key, 'available=' + avail);
+    if (!avail) return;
+    const r = await vidcore.resolve(ctx);
+    if (process.env.DEBUG) console.log('[gapfill] vidcore streams', r.streams.length);
+    if (!r.streams.length) return;
+    const base = get(key);
+    if (!base) { if (process.env.DEBUG) console.log('[gapfill] no cache entry'); return; }
+    const merged = await enrich([...base.streams, ...r.streams], ctx);
+    const payload = {
+      ...base,
+      streams: merged,
+      partial: false,
+      timings: { ...(base.timings || {}), vidcore: 1 },
+    };
+    set(key, payload, 120_000);
+    if (process.env.DEBUG) console.log('[gapfill]', key, '->', merged.map((s) => s.providerName + '/' + (s.height || '-')).join(' '));
+  } catch (e) {
+    if (process.env.DEBUG) console.log('[gapfill] failed', e.message);
+  } finally {
+    filling.delete(key);
+  }
+}
+
+async function resolveEverything(ctx, { budgetMs = 2200, force = false } = {}) {
+  const key = resolveKey(ctx);
+  const hit = force ? undefined : get(key);
+  if (hit) return { ...hit, cached: true };
+
+  const started = Date.now();
+  const { state, done } = beginResolve(ctx);
+  let finished = false;
+  done.then(() => {
+    finished = true;
+    // late providers still land in the cache, so the next request is complete
+    const full = snapshot(state, ctx, started);
+    if (full.streams.length) set(key, full, full.streams.some((s) => s.provider === 'vidcore') ? 120_000 : TTL.resolve);
+  }).catch(() => {});
+
+  await Promise.race([done, sleep(budgetMs)]);
+
+  const out = snapshot(state, ctx, started);
+  const ttl = out.streams.some((s) => s.provider === 'vidcore') ? 120_000 : TTL.resolve;
+  if (finished && out.streams.length) set(key, out, ttl);
+  if (process.env.DEBUG) console.log('[resolve]', key, 'finished=' + finished, 'streams=' + out.streams.length);
+
+  // no 1080p from the fast providers? ask the browser-minted HD source in the background
+  if (!out.captions.length) setTimeout(() => fillSubs(ctx, key).catch(() => {}), 150);
+  if (out.streams.length) setTimeout(() => fillSlow(ctx, key).catch(() => {}), 400);
+
+  let final = out;
+  const hasHd = out.streams.some(isHd);
+  const unknownQuality = out.streams.some((s) => s.kind === 'hls' && !s.height);
+  const wantsHd = !hasHd && out.streams.length && !out.streams.some((s) => s.provider === 'vidcore') && process.env.VIDCORE !== '0';
+  if (process.env.DEBUG) console.log('[hd-check]', key, 'hasHd=' + hasHd, 'unknown=' + unknownQuality, out.streams.map((s) => (s.width || '-') + 'x' + (s.height || '-')).join(','));
+  if (wantsHd && !unknownQuality) {
+    // No 1080p anywhere: wait for the HD source once (it mints through a real browser,
+    // ~10-18 s) so the very first answer already carries the 1080p stream.
+    const hd = await withTimeout(gapFillNow(ctx, key), 22000, null);
+    if (hd) final = hd;
+  } else if (wantsHd) {
+    // a manifest did not answer in time, so we cannot tell — fill in the background
+    setTimeout(() => gapFill(ctx, key).catch(() => {}), 200);
+  }
+  return { ...final, cached: false, partial: !finished };
 }
 
 // ---------- api ----------
 async function api(req, res, url) {
   const p = url.pathname;
 
-  if (p === '/api/debug/browser') {
-    try {
-      const { chromium } = await import('playwright-core');
-      const b = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-      const ctx = await b.newContext({ userAgent: UA });
-      const page = await ctx.newPage();
-      await page.goto('https://vidrock.net/movie/550', { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
-      await page.waitForTimeout(4000);
-      const title = await page.title().catch(() => '');
-      const txt = await page.evaluate(async () => {
-        try { const r = await fetch('/api/movie/550', { headers: { Accept: 'application/json' } }); return r.status + ' ' + (await r.text()).slice(0, 60); }
-        catch (e) { return 'ERR ' + e.message; }
-      }).catch((e) => 'EVAL ' + e.message);
-      await b.close();
-      return json(res, 200, { ok: true, title, txt });
-    } catch (e) {
-      return json(res, 200, { ok: false, err: String(e).slice(0, 400) });
-    }
-  }
-
   if (p === '/api/health') {
-    return json(res, 200, {
-      ok: true, providers: providers.map((x) => ({ id: x.id, name: x.name })),
-      gapFiller: { id: vidcore.id, name: vidcore.name, available: await vidcore.available() },
-      playback: { nativeHdPlaylists: true },
-      cache: cacheStats(), prefetch: prefetch.stats(), parties: parties.stats(),
-      temporarySubtitles: subs.stats(), uptime: Math.round(process.uptime()),
-    });
+    return json(res, 200, { ok: true, providers: providers.map((x) => ({ id: x.id, name: x.name })), gapFiller: { id: vidcore.id, name: vidcore.name, available: await vidcore.available() }, cache: cacheStats(), prefetch: prefetch.stats(), temporarySubtitles: subs.stats(), uptime: Math.round(process.uptime()) });
   }
 
   if (p === '/api/providers') return json(res, 200, { providers: providers.map((x) => ({ id: x.id, name: x.name })) });
@@ -439,10 +497,10 @@ async function api(req, res, url) {
       const extra = await withTimeout(subs.ensure({ type, tmdbId, season, episode, orig }, { langs: [orig || 'en', 'en'] }), 6000, []);
       if (extra.length) {
         caps = extra;
-        const hit = get(resolveKey({ type, tmdbId, season, episode, orig }));
+        const hit = get(resolveKey({ type, tmdbId, season, episode }));
         if (hit) {
           const raw = extra.map((e) => ({ language: e.language, code: e.code, url: e.raw, type: 'vtt', origin: null }));
-          set(resolveKey({ type, tmdbId, season, episode, orig }), {
+          set(resolveKey({ type, tmdbId, season, episode }), {
             ...hit,
             captions: [...hit.captions, ...extra],
             streams: hit.streams.map((s) => ({ ...s, captions: [...(s.captions || []), ...raw] })),
@@ -470,12 +528,10 @@ async function api(req, res, url) {
       return json(res, 200, { streams: [test], captions: [], original: null, errors: [], cached: false, timings: { total: 0 } });
     }
 
-    const result = await resolveEverything({ type, tmdbId, season, episode, orig }, {
-      complete: url.searchParams.get('complete') === '1',
-    });
+    const result = await resolveEverything({ type, tmdbId, season, episode, orig });
 
     // warm the next episode while the user is still on this one
-    if (type === 'tv' && episode < 200 && !result.cached && (!ON_RENDER || process.env.PREFETCH_NEXT === '1')) {
+    if (type === 'tv' && episode < 200 && !result.cached) {
       setTimeout(() => {
         resolveEverything({ type, tmdbId, season, episode: episode + 1, orig })
           .then((r) => console.log('[prefetch]', tmdbId, season, episode + 1, '->', r.streams.length, 'streams'))
@@ -571,28 +627,25 @@ async function api(req, res, url) {
       // media segment from a playlist we proxied: serve from the prefetch buffer
       const pl = url.searchParams.get('pl');
       const idx = Number(url.searchParams.get('i'));
-      if (pl && playlists.has(pl) && Number.isInteger(idx) && req.method === 'GET' && !req.headers.range) {
+      if (pl && playlists.has(pl) && Number.isInteger(idx)) {
         const plist = playlists.get(pl);
-        const segment = plist.segs[idx] === target && await prefetch.get(target, plist.headers, plist.segs.slice(idx + 1, idx + 3));
-        if (segment) {
+        const t0 = Date.now();
+        const buf = await prefetch.get(target, plist.headers);
+        if (process.env.DEBUG) console.log('[seg]', pl, idx, buf ? (buf.length / 1024 | 0) + 'KB' : 'null', (Date.now() - t0) + 'ms', target.slice(0, 90), JSON.stringify(plist.headers).slice(0, 160));
+        if (buf) {
+          // pipeline: start the next segments while the player is still asking for this one
+          prefetch.warm(plist.segs.slice(idx + 1, idx + 1 + LOOKAHEAD), plist.headers);
           const type = /\.ts(\?|$)/i.test(target) ? 'video/mp2t' : /\.m4s(\?|$)/i.test(target) ? 'video/iso.segment' : 'application/octet-stream';
-          return relayMedia(req, res, segment, 'private, max-age=60', type);
+          return sendBuffer(res, buf, req.headers.range, type, { 'cache-control': 'private, max-age=60' });
         }
       }
 
-      const r = await fetch(target, { headers, method: req.method === 'HEAD' ? 'HEAD' : 'GET' });
+      const r = await fetch(target, { headers });
       const ct = r.headers.get('content-type') || '';
-      if (req.method !== 'HEAD' && (/mpegurl/i.test(ct) || /\.m3u8(\?|$)/i.test(target))) {
+      if (/mpegurl/i.test(ct) || /\.m3u8(\?|$)/i.test(target)) {
         let txt = await r.text();
-        if (url.searchParams.get('min_hd') === '1') {
-          txt = nativeHdMaster(txt);
-          if (txt === null) {
-            res.writeHead(406, { ...cors, 'cache-control':'no-store' });
-            return res.end('No Full HD variant in this playlist');
-          }
-        }
         const o = org ? `&o=${encodeURIComponent(org)}` : '';
-        const media = /#EXTINF/.test(txt) && !/#EXT-X-BYTERANGE/.test(txt) && !headers.Range;
+        const media = /#EXTINF/.test(txt);
         const segs = [];
         const plId = media ? Math.random().toString(36).slice(2, 10) : '';
         txt = txt.split(/\r?\n/).map((line) => {
@@ -611,7 +664,17 @@ async function api(req, res, url) {
         res.writeHead(200, { ...cors, 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store' });
         return res.end(txt);
       }
-      return relayMedia(req, res, r, 'no-store');
+      const out = { ...cors, 'cache-control': 'no-store', 'content-type': ct || 'application/octet-stream', 'accept-ranges': 'bytes' };
+      for (const k of ['content-length', 'content-range']) { const v = r.headers.get(k); if (v) out[k] = v; }
+      res.writeHead(r.status, out);
+      if (req.method === 'HEAD' || !r.body) return res.end();
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!res.write(value)) await new Promise((r2) => res.once('drain', r2));
+      }
+      return res.end();
     } catch (e) {
       res.writeHead(502, cors); return res.end(String(e.message || e));
     }
@@ -621,7 +684,7 @@ async function api(req, res, url) {
 }
 
 // ---------- static ----------
-export const server = http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
   if (url.pathname.startsWith('/dash/')) return serveDash(req, res, url);
@@ -652,12 +715,11 @@ export const server = http.createServer(async (req, res) => {
   }
 });
 
-const parties = attachParties(server);
-server.listen(PORT, () => console.log(`Vesper server on http://localhost:${server.address().port}`));
+server.listen(PORT, () => console.log(`kino server on http://localhost:${PORT}`));
 setInterval(() => subs.sweep(), 10 * 60_000).unref?.();
 
 // ---------- warm-up (background) ----------
-if (process.env.WARMUP !== '0') (async () => {
+(async () => {
   const warm = providers.find((p) => p.id === 'vidlink')?.warm;
   try { if (warm) await warm(); } catch {}
   // open TLS connections + fill the first caches so the first real click is fast

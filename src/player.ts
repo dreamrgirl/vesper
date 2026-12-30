@@ -1,5 +1,6 @@
 import * as api from './api.ts'
-import { StreamingSession, audioChoice, type AudioChoice } from './streaming.ts'
+import { StreamingSession } from './streaming.ts'
+import { audioChoice, type AudioChoice } from './audio.ts'
 import { resolutionLabel } from './quality.ts'
 import { epCode, line, nextEpisode, firstEpisode, sameEpisode, type RemoteTitle, type Episode, type Title } from './catalog.ts'
 import { cueFrame, readSubtitles, type Cue } from './captions.ts'
@@ -205,6 +206,9 @@ export class Player {
           else { v.pause(); this.buffer(false) }
         },
         changed: () => {
+          const source = this.streaming?.current
+          this.button('audio','audio',source ? 'Audio & servers (A) · ' + source.language +
+            (source.original === true ? ' · Original' : source.original === false ? ' · Dub' : '') : 'Audio & servers (A)')
           const size = this.streaming?.actual
           const mode = this.streaming?.automatic ? 'Auto · ' : ''
           this.button('quality','quality',size ? 'Video quality (Q) · ' + mode + resolutionLabel(size) : 'Video quality (Q)')
@@ -243,18 +247,18 @@ export class Player {
     })
     try {
       let pass = 0
-      for await (const result of api.resolveStreams(t,this.ep,signal)) {
+      for await (const result of api.resolveStreams(t,this.ep,signal,metadata)) {
         if (signal.aborted) return
         const final = ++pass === 2 || !result.partial
         this.resolving = !final
         this.offerCaptions(result.captions)
-        this.streaming?.receive(result.streams,final,this.preferredAudio)
+        this.streaming?.receive(result.streams,final,this.preferredAudio,result.original)
         if (final && this.menu === 'captions') void this.refreshCaptions()
       }
     } catch {
       if (signal.aborted) return
       this.resolving = false
-      this.streaming?.receive([],true)
+      this.streaming?.receive([],true,this.preferredAudio,t.original_language)
       if (this.menu === 'captions') this.refreshMenu()
     }
   }
@@ -924,9 +928,13 @@ export class Player {
       const session = this.streaming
       this.closeMenu()
       this.remember()
-      if (action.startsWith('source-')) session.choose(Number(action.slice(7)))
-      else session.quality(action === 'quality-hd' ? 'hd' : action === 'quality-auto' ? undefined : Number(action.slice(8)))
-      if (session.current) this.preferredAudio = audioChoice(session.current)
+      if (action.startsWith('source-')) {
+        session.choose(Number(action.slice(7)))
+        if (session.current) this.preferredAudio = audioChoice(session.current)
+      } else {
+        const mode = action.slice(8)
+        session.quality(mode === 'hd' || mode === 'best' ? mode : mode === 'auto' ? undefined : Number(mode))
+      }
       return
     }
     switch (action) {
@@ -1075,17 +1083,24 @@ export class Player {
     this.host.classList.remove('quiet')
     this.host.classList.add('unavailable')
     this.el('.error').hidden = false
+    const audioUnavailable = this.streaming?.audioUnavailable
+    const original = this.streaming?.originalName
     const hdUnavailable = this.streaming?.hdUnavailable
     const rejected = this.streaming?.rejectedResolution
-    this.el('.error h2').textContent = hdUnavailable ? '1080p unavailable' : 'Can’t play this video'
+    this.el('.error h2').textContent = audioUnavailable ? 'Choose audio' : hdUnavailable ? '1080p unavailable' : 'Can’t play this video'
     this.el('.error p').textContent = this.title.local
       ? 'The file may be damaged or use an unsupported codec. Try an H.264 MP4 or a WebM file.'
-      : hdUnavailable ? 'No server could play this video at 1080p or higher.' +
+      : audioUnavailable ? 'No provider confirmed ' + (original ? 'the original ' + original + ' audio' : 'the original audio') + '. Choose a track to play.'
+      : hdUnavailable ? 'No server could play this audio at 1080p or higher.' +
         (rejected ? ' A server supplied ' + rejected.width + ' × ' + rejected.height + '.' : '')
         : this.streaming?.streams.length ? 'These servers couldn’t play the video. Retry or choose a server.'
         : 'No playable streams were found. Check your connection or try again later.'
     const servers = this.host.querySelector<HTMLElement>('[data-do="servers"]')
-    if (servers) servers.hidden = !this.streaming?.streams.length
+    if (servers) {
+      servers.hidden = !this.streaming?.streams.length
+      servers.className = 'action ' + (audioUnavailable ? 'primary' : 'secondary')
+      this.el('[data-do="retry"]').className = 'action ' + (audioUnavailable ? 'secondary' : 'primary')
+    }
     const lower = this.host.querySelector<HTMLElement>('[data-do="allow-lower"]')
     if (lower) lower.hidden = !hdUnavailable
   }

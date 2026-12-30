@@ -12,6 +12,8 @@ npm.cmd test --prefix server
 
 The suite builds a synthetic moving video with quiet noise in `.dev/media`. It creates HLS and DASH with 1080p, 360p and 180p versions, a 1920 × 800 cinema crop, progressive MP4 and WebM files. A temporary HTTP service on a random loopback port responds with the API contract, generated media, byte ranges and subtitle samples. Catalogue artwork is stubbed for repeatable browser tests. No commercial films or external provider streams are used.
 
+[Audio tests](audio.spec.mjs) verify the actual first audio segment with English as the provider default and Korean as the original. The same HLS and DASH checks run in Windows. They use generated noise and separate segment paths for each track. Coverage includes manual switching while paused, late originals, missing labels and HD dubs.
+
 [Quality tests](quality.spec.mjs) check the first media requests, misleading labels, stream changes, delayed HD results, widescreen display and explicit lower-quality playback. A simulated native-only browser checks the choice of HLS URL. [Relay tests](../server/server.test.mjs) check the filtered playlist over HTTP. These tests do not exercise the iOS system decoder.
 
 [Streaming tests](streaming.spec.mjs) check decoded video height, play position, pause state, speed, source selection, retries, failures, stale responses, server and subtitle preference across episodes, saved cards and settings. The other browser checks cover browsing, keyboard shortcuts, local files, accessibility, phone controls and subtitle placement. Use `npm.cmd run test:unit` to run domain tests alone. Set `$env:BROWSER='msedge'` for Edge.
@@ -28,6 +30,8 @@ $env:VESPER_LIVE_API='1'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\windows.ps1 -Exe release\Vesper.exe
 ```
 
+Set `$env:VESPER_TEST_UPGRADE='1'` to reproduce an upgrade with an obsolete local API setting. The disposable WebView profile also checks a working local service, deliberate overrides and an offline hosted service.
+
 The optional live flag verifies the default API and TMDB first. The native smoke test then switches the test profile to the loopback fixture and checks HLS, DASH, server switching, resolution, captions, fullscreen, episodes and local playback. WebView2 automation supplies the file chooser selection. The test closes the launched instance. `VESPER_SCREENSHOTS=1` also enables native screenshots.
 
 The Windows test also pairs the real executable with a separate mobile-sized Chrome client in both hosting directions. By default two local servers supply independent video sources and one room server. Set `VESPER_LIVE_PARTY=1` only when verifying a published build. This opens the deployed site, creates temporary rooms on its configured service, and still uses the generated loopback media. It does not send invitations.
@@ -42,6 +46,6 @@ After building, run the following optional Chrome tests. They generate local HLS
 
 - `node tests/network.mjs --adaptive` selects Auto, reduces the connection from 8 to 1.6 Mbps at three seconds and restores it to 12 Mbps at eleven seconds. It checks the decoded picture drops to 360p and returns to 1080p on both engines.
 - `node tests/network.mjs --lighter` compares a single Full HD source with an additional lower-bitrate Full HD copy under a steady 3 Mbps limit. The elapsed time beyond actual video progress includes reconnection time.
-- `node tests/network.mjs` measures startup and buffering for the default 1080p minimum at 8 and 3 Mbps. Supply a previous standalone HTML build as an argument to compare versions.
+- `node tests/network.mjs` measures startup and buffering for the best available original at 8 and 3 Mbps. Supply a previous standalone HTML build as an argument to compare versions.
 
 The scripts write JSON measurements into `.dev/`. Results depend on the encoder, device and network profile. Streaming services may offer different quality levels or take longer to deliver a segment.

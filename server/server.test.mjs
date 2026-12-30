@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import WebSocket from 'ws';
+import { createSession } from './dash.mjs';
 
 test('one port serves rooms, early resolution and shared streaming to eight HTTP clients', { timeout: 12_000 }, async t => {
   Object.assign(process.env, {
@@ -13,6 +14,18 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   const tail = Promise.withResolvers(), slow = Promise.withResolvers();
   let requests = 0, fastCount = 0, slowCount = 0;
   const upstream = createServer(async (req,res) => {
+    if (req.url === '/audio.mpd') {
+      res.writeHead(200, {'content-type':'application/octet-stream'});
+      return res.end('<MPD><Period><AdaptationSet contentType="video"><Representation width="1280" height="720"/></AdaptationSet>' +
+        '<AdaptationSet lang="eng" contentType="audio"/><AdaptationSet lang="kor" contentType="audio"/>' +
+        '<AdaptationSet lang="de" contentType="text"/></Period></MPD>');
+    }
+    if (req.url === '/audio.m3u8') {
+      res.writeHead(200, {'content-type':'application/vnd.apple.mpegurl'});
+      return res.end('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",LANGUAGE="hi",NAME="Hindi"\n' +
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",LANGUAGE="en-US",NAME="English"\n' +
+        '#EXT-X-STREAM-INF:BANDWIDTH=4600000,RESOLUTION=1920x1080,AUDIO="sound"\nmain.m3u8\n');
+    }
     if (req.url === '/mixed.m3u8' || req.url === '/low.m3u8') {
       res.writeHead(200, {'content-type':'application/vnd.apple.mpegurl'});
       const base = '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360,BANDWIDTH=500000\nsd.m3u8\n';
@@ -111,6 +124,24 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   assert.equal(health.parties.rooms,1);
   assert.equal(health.prefetch.joined,7);
   assert.ok(!JSON.stringify(health).includes(JSON.parse(response).code));
+  // Both providers return misleading summaries. Inspect only the manifests,
+  // expose all spoken tracks and rank the lower-resolution original first.
+  providers.splice(0,providers.length,{
+    id:'mirror',resolve:async()=>({streams:[
+      {kind:'hls',key:'a',language_code:'ko',url:video+'/audio.m3u8'},
+      {kind:'dash',key:'b',url:createSession(video+'/audio.mpd').url},
+    ]}),
+  });
+  const result = await get('/api/resolve?tmdb=98&type=movie&orig=ko&complete=1');
+  assert.equal(result.original_language,'ko');
+  assert.deepEqual(result.streams.map(s=>[s.kind,s.language_code,s.original,s.height]),[
+    ['dash','ko',true,720],['hls','hi',false,1080],['hls','en',false,1080],['dash','en',false,720],
+  ]);
+  assert.equal(new Set(result.streams.map(s=>s.key)).size,4);
+  assert.equal(result.streams[0].play_url,result.streams[3].play_url);
+  assert.equal(result.streams[1].play_url,result.streams[2].play_url);
+  assert.equal(health.playback.originalAudio,true);
+  assert.equal(requests,2);
   ws.send(JSON.stringify({op:'leave'}));
   await once(ws,'close');
 });

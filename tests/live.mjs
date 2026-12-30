@@ -10,7 +10,7 @@ export async function verifyCatalogue(page) {
   page.on('pageerror',e=>console.log('Runtime error',e.message))
   await page.waitForSelector('#enter svg')
   await page.locator('#enter').click()
-  await expect(page.locator('.feature')).toBeVisible({timeout:22000})
+  await expect(page.locator('.feature')).toBeVisible({timeout:80000})
   console.log('Home',await page.locator('.feature h1').innerText(),'shelves',await page.locator('.shelf').count())
   await mkdir('.dev/captures',{recursive:true})
   async function shoot(what) {

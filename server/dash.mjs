@@ -1,3 +1,5 @@
+import { dashMetadata } from './audio.mjs';
+
 // DASH sessions: provider manifests carry a cookie + relative segment names, so we
 // mount the remote tree under /dash/<token>/... and let dash.js resolve relatively.
 const sessions = new Map();
@@ -12,4 +14,22 @@ export function createSession(playlist, headers = {}) {
 
 export function getSession(token) {
   return sessions.get(token);
+}
+
+// Use the same session as playback. A failed probe is never a playback error.
+export async function dashQuality(path, userAgent, timeoutMs) {
+  const match = /^\/dash\/([a-z0-9]+)\/(.+)$/.exec(path);
+  const session = match && getSession(match[1]);
+  if (!session) return null;
+  try {
+    const response = await fetch(session.base + match[2], {
+      headers: { 'User-Agent': userAgent, ...session.headers }, signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok || Number(response.headers.get('content-length')) > 2_000_000) {
+      await response.body?.cancel();
+      return null;
+    }
+    const xml = await response.text();
+    return xml.includes('<MPD') ? dashMetadata(xml) : null;
+  } catch { return null; }
 }

@@ -6,6 +6,7 @@ const sdFile = {...sources[2],key:'sd-file',play_url:'/media/video.mp4'}
 const falseMaster = {...sources[0],key:'wrong-label',play_url:'/media/fake.m3u8'}
 const lowMaster = {...sources[0],key:'sd-master',play_url:'/media/sd.m3u8'}
 async function start(page,server,streams) {
+  if (streams?.length === 1) server.config.original=streams[0].language_code
   if (streams) server.config.resolve=()=>({streams,captions:tracks})
   await page.addInitScript(()=>{
     window.playedSizes=[]
@@ -37,7 +38,7 @@ for (const source of sources.slice(0,2)) {
     await expect.poll(()=>current(page)).toBeGreaterThan(21)
     await ready(page)
     await quality(page)
-    await expect(button(page,'quality-hd')).toHaveAttribute('aria-pressed','true')
+    await expect(button(page,'quality-best')).toHaveAttribute('aria-pressed','true')
     await expect(page.locator('#options')).toContainText('1920 × 1080')
     const segments = server.calls.map(c=>c.path)
     expect(segments.some(p=>/\/(?:s0_\d+\.ts|chunk-stream0-\d+\.m4s)$/.test(p))).toBe(true)
@@ -164,13 +165,17 @@ test('enabling HLS Auto retains the decoded HD frame, pause position and current
   expect(await dimensions(page)).toEqual([1920,1080])
 })
 
-test('lower resolution requires consent, and the next episode defaults back to HD',async({page,server})=>{
+test('Best available plays the only original, and a manual 1080p floor still requires consent',async({page,server})=>{
   await page.setViewportSize({width:390,height:844})
   await start(page,server,[sdFile])
+  await ready(page)
+  expect(await dimensions(page)).toEqual([640,360])
+  await quality(page)
+  await button(page,'quality-hd').click()
   const error=page.locator('.error')
   await expect(error).toContainText('1080p unavailable')
   await expect(error).toContainText('640 × 360')
-  expect(await played(page)).toEqual([])
+  expect((await played(page)).every(([w,h])=>w===640 && h===360)).toBe(true)
   await capture(page,'unavailable')
   await button(page,'allow-lower').click()
   await ready(page)
@@ -180,5 +185,8 @@ test('lower resolution requires consent, and the next episode defaults back to H
   await page.keyboard.press('Escape')
   await page.keyboard.press('n')
   await expect(page.locator('.now-playing')).toContainText('S1:E2')
-  await expect(error).toContainText('1080p unavailable')
+  await ready(page)
+  await expect(error).toBeHidden()
+  await quality(page)
+  await expect(button(page,'quality-best')).toHaveAttribute('aria-pressed','true')
 })

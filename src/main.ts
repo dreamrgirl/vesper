@@ -53,7 +53,8 @@ const endpoint = required<HTMLInputElement>('#api-url')
 const roomEndpoint = required<HTMLInputElement>('#party-url')
 const settingsError = required('#config-error')
 function settings() {
-  endpoint.value = api.apiBase
+  endpoint.placeholder = api.apiDefault
+  endpoint.value = api.apiBase === api.apiDefault ? '' : api.apiBase
   roomEndpoint.value = api.partyOverride
   roomEndpoint.placeholder = api.partyDefault
   settingsError.hidden = true
@@ -89,6 +90,8 @@ function canonical(t: RemoteTitle) {
 let feature: RemoteTitle | undefined
 let rows: api.Shelf[] = []
 let homeState: 'loading' | 'ready' | 'error' = 'loading'
+let slowHome = false
+let recoveredHome = false
 let listState: 'loading' | 'ready' | 'error' = 'ready'
 let homeRequest = new AbortController()
 let listRequest = new AbortController()
@@ -102,6 +105,12 @@ async function loadHome() {
   homeRequest = new AbortController()
   const {signal} = homeRequest
   homeState = 'loading'
+  slowHome = false
+  const pending = window.setTimeout(() => {
+    if (signal.aborted) return
+    slowHome = true
+    if (page === 'home' && !query.value.trim()) render(true)
+  },4500)
   if (page === 'home' && !query.value.trim()) render(true)
   try {
     const response = await api.home(signal)
@@ -109,10 +118,14 @@ async function loadHome() {
     feature = canonical(response.hero)
     rows = response.rows.map(r => ({title:r.title,items:r.items.map(canonical)}))
     homeState = 'ready'
+    if (response.restored) {
+      if (hasEntered) notify('Reconnected to the default Vesper server.')
+      else recoveredHome = true
+    }
   } catch {
     if (signal.aborted) return
     homeState = 'error'
-  }
+  } finally { clearTimeout(pending) }
   if (page === 'home' && !query.value.trim()) render(true)
 }
 
@@ -157,10 +170,15 @@ function loadPage(more = false, debounce = false) {
 }
 
 function status(state: typeof listState) {
-  if (state === 'loading') return '<div role="status" class="catalogue-status"><span class="loader"></span>Loading titles…</div>'
+  if (state === 'loading') {
+    const warming = slowHome && page === 'home' && !query.value.trim() && api.apiDefault.startsWith('https://')
+    return '<div role="status" class="catalogue-status"><span class="loader"></span>' +
+      (warming ? 'Still connecting… The server may take a minute to wake up.' : 'Loading titles…') + '</div>'
+  }
   if (state === 'error') return `<div class="catalogue-status" role="alert">
-    <h2>Can’t load titles</h2><p>Check that the API is running at ${esc(api.apiBase)}.</p>
+    <h2>Can’t load titles</h2><p>Couldn’t reach the catalogue at ${esc(api.apiBase)}.</p>
     <div class="cta"><button class="action primary" data-action="retry">Retry</button>
+    ${api.apiBase !== api.apiDefault ? '<button class="action secondary" data-action="default-api">Use default server</button>' : ''}
     <button class="action secondary" data-action="settings">Connection settings</button></div></div>`
   return ''
 }
@@ -348,6 +366,11 @@ function click(e: MouseEvent) {
   const { action, season, number } = button.dataset
   if (action === 'close') return closeOverlay()
   if (action === 'settings') return settings()
+  if (action === 'default-api') {
+    try { api.setBase('',api.partyOverride); location.reload() }
+    catch { notify('Couldn’t save your connection settings.') }
+    return
+  }
   if (action === 'retry') {
     if (page === 'home' && !query.value.trim()) void loadHome()
     else loadPage(pageNumber > 0)
@@ -421,6 +444,7 @@ const invite = location.hash.startsWith('#party=') ? location.hash.slice(7) : un
 if (invite !== undefined || party.canResume) required('#enter span').textContent = invite !== undefined ? 'Join watch party' : 'Rejoin party'
 const enter = entrance(() => {
   hasEntered = true
+  if (recoveredHome) notify('Reconnected to the default Vesper server.')
   if (invite !== undefined || party.canResume) {
     room.show()
     if (invite !== undefined) {

@@ -30,7 +30,7 @@ export const pause = ms => new Promise(resolve=>setTimeout(resolve,ms))
 export async function service(partyOptions) {
   const calls = []
   const config = {
-    metadataDelay:0,
+    metadataDelay:0, original:'en',
     home:()=>({hero:series[0],rows:[{title:'Trending Now',items:movies},{title:'Series',items:series}]}),
     search:q=>({results:q==='lookup' ? [title('movie',98,'Lookup result')] : []}),
     resolve:()=>({streams:sources,captions:tracks,partial:false}),
@@ -70,7 +70,7 @@ export async function service(partyOptions) {
         if (config.metadataDelay) await pause(config.metadataDelay)
         const type=q.get('type'), id=Number(q.get('id'))
         const t = (type==='tv'?series:movies).find(t=>t.id===id) ?? title(type,id,'Lookup result')
-        return json({...t,original_language:'en',genres:['Drama'],runtime:type==='movie'?95:null,
+        return json({...t,original_language:config.original,genres:['Drama'],runtime:type==='movie'?95:null,
           seasons:type==='tv'?[{n:1,episodes:4,name:'Season 1'},{n:2,episodes:4,name:'Season 2'}]:[]})
       }
       if (p==='/api/season') {

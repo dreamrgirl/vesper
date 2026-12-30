@@ -1,6 +1,8 @@
 import { dashModule, hlsModule } from './assets.ts'
 import type { Stream } from './api.ts'
 import { isFullHD, type Dimensions } from './quality.ts'
+import { languageName, pixels } from '../server/languages.mjs'
+import { initialSource, language, orderedSources, trackCode, trackSource, type AudioChoice } from './audio.ts'
 
 interface Events {
   loading(): void
@@ -10,27 +12,21 @@ interface Events {
   notice(text: string): void
 }
 
-export type Quality = Dimensions & {source: number, language?: string, advertised?: boolean}
-const language = (s: Stream) => (s.language_code || s.language).toLowerCase()
-export type AudioChoice = {language:string,server:string,provider:string}
-export function audioChoice(s: Stream): AudioChoice {
-  return {language:language(s),server:s.server,provider:s.providerName}
-}
+export type Quality = Dimensions & {source: number, advertised?: boolean}
 
-// Prefer a representation of the current stream. If a different server is
-// required, keep the current language when possible and label language changes.
+// A quality change must not also be a language change.
 export function qualityChoices(streams: Stream[], index: number, levels: Dimensions[]) {
   const options = new Map<number,Quality>()
   const current = streams[index]
   if (!current) return []
   for (const level of levels) if (level.height > 0) options.set(level.height,{...level,source:index})
-  const order = [index, ...streams.map((_,i) => i).filter(i => i !== index)
-    .sort((a,b) => Number(language(streams[b]) === language(current)) - Number(language(streams[a]) === language(current)))]
+  const order = [index, ...orderedSources(streams).filter(({s,i}) =>
+    i !== index && language(s) === language(current)).map(({i}) => i)]
   for (const source of order) {
     const stream = streams[source]
     const height = stream.height
     if (!height || options.has(height) || (source === index && levels.length)) continue
-    options.set(height,{height,width:stream.width || 0,source,advertised:true,language:language(stream) === language(current) ? undefined : stream.language})
+    options.set(height,{height,width:stream.width || 0,source,advertised:true})
   }
   return [...options.values()].sort((a,b) => b.height - a.height)
 }
@@ -52,7 +48,11 @@ export class StreamingSession {
   readonly streams: Stream[] = []
   index = -1
   height?: number
-  minimumHD = true
+  best = true
+  minimumHD = false
+  original = ''
+  private lower = new Map<string,Dimensions>()
+  private useLower = false
   actual?: Dimensions
   rejectedResolution?: Dimensions
   levels: Dimensions[] = []
@@ -80,33 +80,34 @@ export class StreamingSession {
 
   get current() { return this.streams[this.index] }
   get qualities() { return qualityChoices(this.streams,this.index,this.levels) }
-  get automatic() { return !this.minimumHD && !this.height }
-  private get requiresHD() { return this.minimumHD || this.manualHD }
+  get automatic() { return !this.best && !this.minimumHD && !this.height }
+  get audioUnavailable() { return !!this.streams.length && this.state === 'failed' && !this.streams.some(s => s.original === true) }
+  get originalName() { return languageName(this.original) }
+  private get requiresHD() { return this.minimumHD || this.manualHD || (this.best && !this.useLower) }
   private manualHD = false
   get hdUnavailable() { return this.requiresHD && (this.rejectedByManifest || Boolean(this.rejectedResolution)) }
 
-  receive(streams: Stream[], final: boolean, preferred?: AudioChoice) {
+  receive(streams: Stream[], final: boolean, preferred?: AudioChoice, original?: string) {
     if (this.stopped) return
     this.complete = final
+    if (original) this.original = original
     for (const source of streams) {
       const index = this.streams.findIndex(s => s.key === source.key)
       if (index === -1) this.streams.push(source)
       else this.streams[index] = source
     }
     if (this.state === 'resolving') {
-      const sameAudio = (s: Stream) => language(s) === preferred?.language
-      let i = -1
-      // Only make an initial choice. A late partial refresh must not take
-      // control away from a viewer who has already started watching.
-      if (this.index < 0 && preferred) {
-        i = this.streams.findIndex(s => sameAudio(s) && s.server === preferred.server && s.providerName === preferred.provider)
-        if (i < 0) i = this.streams.findIndex(sameAudio)
+      if (this.index >= 0) this.tryAnother()
+      else {
+        const i = initialSource(this.streams,preferred)
+        const first = this.streams[i]
+        // An early dub or SD copy must not win a race against the original.
+        // A manual selection can start immediately while providers finish.
+        if (first && (final || (!preferred && isFullHD({width:first.width || 0,height:first.height || 0})))) {
+          this.attach(i)
+        } else if (final) this.unavailable()
+        else this.events.loading()
       }
-      if (i >= 0) {
-        this.preferredLanguage = language(this.streams[i])
-        this.attach(i)
-      }
-      else this.tryAnother()
     }
     this.events.changed()
   }
@@ -115,6 +116,8 @@ export class StreamingSession {
     if (!this.streams[index] || this.stopped) return
     this.capture()
     this.attempted.clear()
+    this.lower.clear()
+    this.useLower = this.triedLighter = false
     this.rejectedResolution = undefined
     this.rejectedByManifest = false
     if (height === undefined && this.manualHD) this.minimumHD = true
@@ -123,13 +126,15 @@ export class StreamingSession {
     this.attach(index,height)
   }
 
-  quality(height?: number | 'hd') {
+  quality(height?: number | 'hd' | 'best') {
     if (!this.current) return
     if (height === undefined && this.automatic && this.state === 'ready') return
+    this.best = height === 'best'
     this.minimumHD = height === 'hd'
     this.manualHD = false
-    if (height === 'hd') {
-      this.choose(this.index)
+    if (height === 'hd' || height === 'best') {
+      const top = orderedSources(this.streams).find(({s}) => language(s) === this.preferredLanguage)
+      this.choose(top?.i ?? this.index)
       return
     }
     if (height === undefined) {
@@ -148,8 +153,8 @@ export class StreamingSession {
       // Progressive files have no internal bitrate ladder. Prefer a playlist
       // with the same audio, then the highest-ranked matching file.
       const sameAudio = (s: Stream) => language(s) === this.preferredLanguage
-      let top = this.streams.findIndex(s => sameAudio(s) && s.kind !== 'file')
-      if (top < 0) top = this.streams.findIndex(sameAudio)
+      const matching = orderedSources(this.streams).filter(({s}) => sameAudio(s))
+      const top = (matching.find(({s}) => s.kind !== 'file') ?? matching[0])?.i ?? -1
       const index = this.levels.length > 1 || top < 0 ? this.index : top
       // DASH needs to rebuild its filtered representation list. Seed that
       // restart from the same source's measured rate, including safety margin.
@@ -171,26 +176,43 @@ export class StreamingSession {
     if (Number.isFinite(this.video.currentTime)) this.at = this.video.currentTime
     this.playWhenReady = !this.video.paused && !this.video.ended
   }
+  private unavailable() {
+    this.state = 'failed'
+    this.events.failed()
+  }
   private tryAnother() {
-    const available = (s: Stream) => !this.attempted.has(this.sourceKey(s))
-    let index = this.streams.findIndex(s => available(s) && language(s) === this.preferredLanguage)
-    if (index < 0) index = this.streams.findIndex(available)
-    if (index !== -1) {
-      if (this.attempted.size) this.events.notice('Trying ' + this.streams[index].server)
-      this.attach(index,this.height)
-    } else if (this.complete) {
-      this.state = 'failed'
-      this.events.failed()
-    } else this.events.loading()
+    const matching = orderedSources(this.streams).filter(({s}) => language(s) === this.preferredLanguage)
+    const available = () => matching.filter(({s}) => !this.attempted.has(this.sourceKey(s)))
+    const lower = () => available().filter(({s}) => this.lower.has(s.key))
+      .sort((a,b) => pixels(this.lower.get(b.s.key)!) - pixels(this.lower.get(a.s.key)!))
+    let next = (this.useLower ? lower() : available())[0]
+    if (!next && this.complete && this.best && !this.useLower && this.lower.size) {
+      // Only replay a measured lower rendition after all same-language HD
+      // alternatives have failed. Keep explicit 1080p minimum strict.
+      this.useLower = true
+      this.rejectedByManifest = false
+      this.rejectedResolution = undefined
+      next = lower()[0]
+    }
+    if (next) {
+      if (this.current !== next.s) this.events.notice('Trying ' + next.s.server)
+      this.attach(next.i,this.height)
+    } else if (this.complete) this.unavailable()
+    else this.events.loading()
   }
   private sourceKey(s: Stream) {
-    return JSON.stringify([s.key,s.play_url,this.requiresHD ? s.hd_play_url : null])
+    return JSON.stringify([s.key,s.play_url,this.requiresHD ? s.hd_play_url : null,this.useLower])
+  }
+  private recordLower(size: Dimensions) {
+    if (!this.best || this.useLower || !size.height || isFullHD(size)) return
+    const previous = this.lower.get(this.current.key)
+    if (!previous || pixels(size) > pixels(previous)) this.lower.set(this.current.key,size)
   }
   // A slow high-bitrate encode can stall repeatedly without ever timing out.
   // Try one lighter HD copy in the same language. Leave the original available
   // for rollback if the alternative fails its own decoded resolution check.
   private tryLighterHD(availableBps: number) {
-    if (this.triedLighter || !this.minimumHD || this.state !== 'ready' ||
+    if (this.triedLighter || !(this.minimumHD || (this.best && !this.useLower)) || this.state !== 'ready' ||
         this.video.paused || this.video.seeking) return
     const best = this.streams.filter(s => s.bandwidth && s.bandwidth <= availableBps * .82 &&
       language(s) === language(this.current) && !this.attempted.has(this.sourceKey(s)) &&
@@ -223,6 +245,13 @@ export class StreamingSession {
     this.detach()
     this.index = index
     this.preferredLanguage ??= language(this.current)
+    if (this.best && !this.useLower && this.complete && !this.attempted.size &&
+        this.streams.filter(s => language(s) === this.preferredLanguage).every(s =>
+          !!s.height && !eligible(s.width || 0,s.height))) {
+      this.useLower = true
+      for (const s of this.streams) if (language(s) === this.preferredLanguage && s.height)
+        this.lower.set(s.key,{width:s.width || 0,height:s.height})
+    }
     this.height = height
     this.actual = undefined
     this.levels = []
@@ -232,13 +261,15 @@ export class StreamingSession {
     const v = this.video
     const source = this.current
     let nativeHD = false
+    let nativeTracks = source.kind === 'file'
+    let wrongAudio = false
     let wrongSize = false
     const skipDash = fallback?.skipDash ?? []
     let nextRendition: number | undefined
     const fail = () => queueMicrotask(() => {
       if (signal.aborted || this.stopped) return
       this.capture()
-      if (nativeHD) {
+      if (nativeHD && !wrongAudio) {
         this.attach(index,height,{native:false})
         return
       }
@@ -283,13 +314,30 @@ export class StreamingSession {
     this.events.changed()
     this.timer = window.setTimeout(fail,25000)
     v.addEventListener('error',() => { if (v.error) fail() },{signal})
+    type NativeTrack = {language:string,label:string,enabled:boolean}
+    const selectNativeAudio = () => {
+      if (!nativeTracks || wrongAudio || signal.aborted) return
+      const list = (v as HTMLVideoElement & {audioTracks?:ArrayLike<NativeTrack>}).audioTracks
+      if (!list?.length) return
+      const tracks = Array.from(list)
+      const code = (track: NativeTrack) => trackCode(track.language,track.label)
+      if (!this.confirmAudio(tracks.map(code))) {
+        wrongAudio = true
+        fail()
+        return
+      }
+      const chosen = tracks.find(t => code(t) === this.current.language_code)
+      if (chosen) for (const track of tracks) track.enabled = track === chosen
+    }
+    v.addEventListener('loadedmetadata',selectNativeAudio,{signal})
     let decoded: Dimensions | undefined
     let frame: number | undefined
     const verify = () => {
-      if (signal.aborted || this.stopped || v.readyState < 1) return
+      if (signal.aborted || this.stopped || wrongAudio || v.readyState < 1) return
       const resolution = decoded ?? {width:v.videoWidth,height:v.videoHeight}
       if (this.requiresHD && (!resolution.width || !resolution.height || !isFullHD(resolution))) {
         if (resolution.width && resolution.height) {
+          this.recordLower(resolution)
           this.rejectedResolution = resolution
           wrongSize = true
         }
@@ -334,9 +382,31 @@ export class StreamingSession {
     if (kind === 'file') v.src = play_url
     else if (kind === 'dash') void this.dash(play_url,signal,fail,skipDash).catch(fail)
     else void this.hls(play_url,signal,fail,() => {
+      nativeTracks = true
       nativeHD = Boolean(fallback?.native !== false && this.requiresHD && source.hd_play_url && source.hd_play_url !== play_url)
       v.src = nativeHD ? source.hd_play_url! : play_url
     },fallback?.rendition ?? 0,next => { nextRendition = next }).catch(fail)
+  }
+
+  // Manifest tags are stronger evidence than a provider's summary. A
+  // conflicting track may be offered explicitly, never played as the original.
+  private confirmAudio(tags: string[]) {
+    const codes = [...new Set(tags.filter(Boolean))]
+    if (!codes.length) return true
+    const current = this.current
+    const desired = current.language_code
+    const matches = codes.includes(desired)
+    if (!matches) {
+      const code = codes.includes(this.original) ? this.original : codes[0]
+      this.streams[this.index] = trackSource(current,code,this.original)
+      if (!desired) this.preferredLanguage = code
+    }
+    for (const code of codes) {
+      if (!this.streams.some(s => s.play_url === current.play_url && s.language_code === code))
+        this.streams.push(trackSource(current,code,this.original))
+    }
+    this.events.changed()
+    return matches || !desired
   }
 
   private variants(levels: Dimensions[]) {
@@ -353,7 +423,9 @@ export class StreamingSession {
       else fail()
       return
     }
+    const wanted = this.current.language_code
     const hls = new Hls({
+      audioPreference:wanted ? {lang:wanted} : undefined,
       autoStartLoad:false, startPosition:this.at || -1, startLevel:0, testBandwidth:false,
       // React to a drop promptly and require some headroom before climbing.
       // Auto still considers 1080p on phones and small windows.
@@ -414,23 +486,40 @@ export class StreamingSession {
       }
       lastRate = rate
     })
+    hls.on(Hls.Events.AUDIO_TRACK_SWITCHED,(_,data) => {
+      if (signal.aborted) return
+      const active = hls.audioTracks[data.id]
+      const code = trackCode(active?.lang,active?.name)
+      if (code && this.current.language_code && code !== this.current.language_code) fail()
+    })
     hls.on(Hls.Events.MANIFEST_PARSED,() => {
       if (signal.aborted) return
-      this.variants(hls.levels)
+      const audio = hls.allAudioTracks
+      const code = (t: typeof audio[number]) => trackCode(t.lang,t.name)
+      if (!this.confirmAudio(audio.map(code))) { fail(); return }
+      const matches = audio.filter(t => code(t) === this.current.language_code)
       const choices = hls.levels.map((level,index) => ({level,index}))
-      const eligibleChoices = this.requiresHD ? choices.filter(({level}) => eligible(level.width,level.height))
+        .filter(({level}) => !matches.length || !level.audioGroupIds?.length ||
+          matches.some(t => level.audioGroupIds!.includes(t.groupId)))
+      this.variants(choices.map(({level}) => level))
+      const eligibleChoices = choices.filter(({level}) =>
+        !this.requiresHD || eligible(level.width,level.height))
         .sort((a,b) => Number(b.level.height === this.height) - Number(a.level.height === this.height) ||
-          Number(!isFullHD(a.level)) - Number(!isFullHD(b.level)) || a.level.bitrate - b.level.bitrate) : []
-      const level = this.requiresHD ? eligibleChoices[rendition] :
+          (this.best ? pixels(b.level) - pixels(a.level) : 0) ||
+          Number(!isFullHD(a.level)) - Number(!isFullHD(b.level)) || a.level.bitrate - b.level.bitrate)
+      const level = this.requiresHD || this.best ? eligibleChoices[rendition] :
         this.height ? choices.find(({level}) => level.height === this.height) : undefined
-      if (this.requiresHD && !level) {
+      if (this.best) for (const {level:variant} of choices) this.recordLower(variant)
+      if (!choices.length || ((this.requiresHD || this.best) && !level)) {
         this.rejectedByManifest = true
         fail()
         return
       }
-      if (eligibleChoices[rendition + 1]) fallback(rendition + 1)
+      if (this.requiresHD && eligibleChoices[rendition + 1]) fallback(rendition + 1)
       if (level) hls.startLevel = hls.loadLevel = level.index
       else hls.loadLevel = -1
+      const track = matches.find(t => level?.level.audioGroupIds?.includes(t.groupId)) ?? matches[0]
+      if (track) hls.setAudioOption({lang:track.lang,name:track.name})
       hls.startLoad(this.at || -1)
     })
     hls.on(Hls.Events.MEDIA_ATTACHED,() => { if (!signal.aborted) hls.loadSource(url) })
@@ -441,6 +530,13 @@ export class StreamingSession {
     const {MediaPlayer} = await dashModule()
     if (signal.aborted) return
     const dash = MediaPlayer().create()
+    const wanted = this.current.language_code
+    const code = (t: import('dashjs').MediaInfo) => trackCode(t.lang,t.labels?.[0]?.text)
+    if (wanted) dash.setCustomInitialTrackSelectionFunction(tracks => {
+      if (tracks[0]?.type !== 'audio') return tracks
+      const matching = tracks.filter(track => code(track) === wanted)
+      return matching.length ? matching : tracks
+    })
     const advertised: Dimensions[] = []
     let acceptedVideo = false
     if (this.requiresHD || this.height) dash.registerCustomCapabilitiesFilter(rep => {
@@ -448,6 +544,7 @@ export class StreamingSession {
       if (!rep.width && !rep.height) return true
       if (skipped.includes(String(rep.id))) return false
       advertised.push({width:rep.width,height:rep.height})
+      this.recordLower({width:rep.width,height:rep.height})
       const accepted = this.requiresHD ? eligible(rep.width,rep.height) : !rep.height || rep.height === this.height
       acceptedVideo ||= accepted
       return accepted
@@ -463,8 +560,10 @@ export class StreamingSession {
     }
     dash.updateSettings({ streaming:{
       text:{defaultEnabled:false},
+      lastMediaSettingsCachingInfo:{enabled:false},
+      saveLastMediaSettingsForCurrentStreamingSession:false,
       abr:{
-        initialBitrate:{video:this.manualHD ? -1 : seed && Number.isFinite(seed) && seed > 0 ? seed : 1000},
+        initialBitrate:{video:this.best ? 1000000 : this.manualHD ? -1 : seed && Number.isFinite(seed) && seed > 0 ? seed : 1000},
         limitBitrateByPortal:false,
         autoSwitchBitrate:{video:true},
         throughput:{averageCalculationMode:'throughputCalculationModeDateWeightedHarmonicMean',
@@ -492,19 +591,27 @@ export class StreamingSession {
     })
     dash.on(MediaPlayer.events.STREAM_INITIALIZED,() => {
       if (signal.aborted) return
+      const audio = dash.getTracksFor('audio')
+      if (!this.confirmAudio(audio.map(code))) { fail(); return }
+      const chosen = audio.find(t => code(t) === this.current.language_code)
+      const current = dash.getCurrentTrackFor('audio')
+      if (chosen && (!current || code(current) !== this.current.language_code)) dash.setCurrentTrack(chosen,true)
       const representations = dash.getRepresentationsByType('video')
       this.variants([...advertised,...representations])
       if (this.requiresHD && !representations.length) {
         this.rejectedByManifest = true
         fail()
-      } else if (this.manualHD) {
-        const selected = representations.find(rep => rep.height === this.height)
+      } else if (this.manualHD || this.best) {
+        const selected = this.best ? [...representations].sort((a,b) => pixels(b) - pixels(a))[0]
+          : representations.find(rep => rep.height === this.height)
         if (selected) {
           dash.updateSettings({streaming:{abr:{autoSwitchBitrate:{video:false}}}})
           dash.setRepresentationForTypeById('video',selected.id,true)
         }
       }
     })
-    dash.initialize(this.video,url,false,this.at)
+    dash.initialize(this.video,undefined,false)
+    if (wanted) dash.setInitialMediaSettingsFor('audio',{lang:wanted})
+    dash.attachSource(url,this.at)
   }
 }

@@ -42,3 +42,25 @@ const wrongDash = readFileSync(resolve(dir,'manifest.mpd'),'utf8')
   .replace(/bandwidth="\d+" width="1920" height="1080"/,'bandwidth="5000000" width="1920" height="1080"')
   .replace(/bandwidth="\d+" width="640" height="360"/,'bandwidth="800000" width="1920" height="1080"')
 writeFileSync(resolve(dir,'backup.mpd'),wrongDash)
+
+// Distinct paths let the tests assert which audio was actually requested,
+// including the very first segment. Both tracks contain generated noise.
+if (!existsSync(resolve(dir,'audio-v1'))) {
+  const hls = ['-f','hls','-hls_time','2','-hls_playlist_type','vod']
+  ffmpeg('-i','fullhd.mp4','-map','0:v','-c','copy',...hls,'-hls_segment_filename','silent_%03d.ts','silent.m3u8')
+  ffmpeg('-i','fullhd.mp4','-map','0:a','-c','copy',...hls,'-hls_segment_filename','eng_%03d.ts','english.m3u8')
+  const noise = ['-f','lavfi','-i','anoisesrc=d=36:c=pink:r=44100:a=0.003:seed=71']
+  ffmpeg(...noise,'-c:a','aac','-b:a','48k',...hls,'-hls_segment_filename','kor_%03d.ts','korean.m3u8')
+  writeFileSync(resolve(dir,'languages.m3u8'),'#EXTM3U\n#EXT-X-VERSION:3\n'+
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",LANGUAGE="en",NAME="English",DEFAULT=YES,AUTOSELECT=YES,URI="english.m3u8"\n'+
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",LANGUAGE="ko-KR",NAME="Korean",DEFAULT=NO,AUTOSELECT=YES,URI="korean.m3u8"\n'+
+    '#EXT-X-STREAM-INF:BANDWIDTH=550000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",AUDIO="sound"\nsilent.m3u8\n')
+  ffmpeg('-i','fullhd.mp4',...noise,'-map','0:v','-map','0:a','-map','1:a','-c:v','copy','-c:a','aac','-b:a','48k',
+    '-metadata:s:a:0','language=eng','-metadata:s:a:1','language=kor',
+    '-f','dash','-seg_duration','2','-use_template','1','-use_timeline','1',
+    '-init_seg_name','init-lang$RepresentationID$.m4s','-media_seg_name','lang$RepresentationID$-$Number%05d$.m4s',
+    '-adaptation_sets','id=0,streams=0 id=1,streams=1 id=2,streams=2','languages.mpd')
+  ffmpeg('-i','fullhd.mp4','-vf','scale=1280:720','-c:v','libx264','-threads','2','-preset','veryfast',
+    '-crf','34','-c:a','copy','-movflags','+faststart','original720.mp4')
+  writeFileSync(resolve(dir,'audio-v1'),'ok')
+}

@@ -1,5 +1,7 @@
 import { service, connect } from './service.mjs'
 import { verifyCatalogue } from './live.mjs'
+import { verifyUpgrade } from './connection.mjs'
+import { checkAudio } from './audio-check.mjs'
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -26,6 +28,7 @@ try {
     await verifyCatalogue(page)
     console.log('WebView2 connected to the default API and TMDB')
   }
+  if (process.env.VESPER_TEST_UPGRADE === '1') await verifyUpgrade(page,server)
   await connect(page,server,liveParty ? null : shared)
   await page.goto('https://vesper.localhost/')
   await page.reload()
@@ -83,7 +86,9 @@ try {
   const dimensions = () => page.evaluate(()=>[innerWidth,innerHeight])
   const before = await dimensions()
   const monitor = await page.evaluate(()=>[screen.width,screen.height])
-  await page.mouse.move(110,110)
+  await ready(page)
+  // The next episode may have loaded after the controls went idle.
+  await page.keyboard.press('Tab')
   await page.locator('[data-do=full]').click()
   await expect(page.locator('[data-do=full]')).toHaveAccessibleName('Exit full screen (F)')
   await expect.poll(dimensions).toEqual(monitor)
@@ -146,6 +151,10 @@ try {
     }
     expect(server.parties.stats().connections).toBe(0)
   } finally { await chrome.close() }
+  for (const kind of ['hls','dash']) {
+    await checkAudio(page,server,kind,'https://vesper.localhost/')
+    console.log('Windows '+kind+' original first and manual dub confirmed by audio segment paths')
+  }
   expect(errors).toEqual([])
   console.log('Windows host passed. Media, seek, seasons, fullscreen, local selection and subtitles OK.')
 } finally { await browser.close(); await server.close(); await shared.close() }

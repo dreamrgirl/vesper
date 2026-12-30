@@ -91,15 +91,17 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
     const meta = s.playbackMetadata || {};
     captions = captionsOf(s);
     const { url } = createSession(s.playlist, s.playlistHeaders || {});
-    const lang = s.language || meta.language || null;
+    const lang = s.language || meta.language || s.language_code || meta.language_code || null;
+    const height = Math.max(0, ...(Array.isArray(meta.resolutions) ? meta.resolutions : [])
+      .map(value => Number.parseInt(value, 10)).filter(Number.isFinite)) || null;
     streams.push({
       key: 'vidlink:dash',
       provider: id, providerName: name,
       server: 'Vault',
       kind: 'dash',
       url,
-      quality: String((meta.resolutions && meta.resolutions[0]) || '480'),
-      height: Number((meta.resolutions && meta.resolutions[0]) || 0) || null,
+      quality: height ? String(height) : null,
+      height,
       codec: meta.codecName || null,
       size: meta.size ? Number(meta.size) : null,
       origin: 'https://vidlink.pro',
@@ -117,6 +119,8 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
       if (!v || !v.url) continue;
       // their catalogue sometimes lists html pages from a download site instead of a file
       if (!/\.(mp4|m3u8)(\?|$)/i.test(v.url)) continue;
+      const lang = v.language || v.language_code || v.playbackMetadata?.language ||
+        s.language || s.language_code || s.playbackMetadata?.language || null;
       streams.push({
         key: `vidlink:file:${label}`,
         provider: id, providerName: name,
@@ -128,8 +132,8 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
         codec: v.codecName || null,
         size: v.size ? Number(v.size) : null,
         origin: 'https://vidlink.pro',
-        language: null,
-        language_code: null,
+        language: lang,
+        language_code: v.language_code || (lang ? codeOf(lang) : null),
         captions: [],
       });
     }

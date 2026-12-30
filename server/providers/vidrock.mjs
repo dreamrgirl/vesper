@@ -116,7 +116,7 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
     let url;
     try { url = decrypt(v.url); } catch { continue; }
     if (!/^https?:\/\//.test(url)) continue;
-    const lang = v.language || null;
+    const lang = v.language || v.language_code || null;
     streams.push({
       key: `vidrock:${server}`,
       provider: id, providerName: name,
@@ -127,7 +127,7 @@ export async function resolve({ type, tmdbId, season = 1, episode = 1 }) {
       codec: null,
       size: null,
       language: lang,
-      language_code: lang ? codeOf(lang) : null,
+      language_code: v.language_code || (lang ? codeOf(lang) : null),
       origin: 'https://vidrock.net',
       captions: [],
     });

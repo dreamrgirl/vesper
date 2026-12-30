@@ -53,6 +53,7 @@ async function measure([mode,html],mbps) {
   const server=await service()
   const source=mode==='dash' ? {...sources[1],play_url:'/media/link-manifest.mpd'} :
     {...sources[0],play_url:'/media/link-master.m3u8'}
+  server.config.original=source.language_code
   const streams=[source]
   if (mode==='lighter') streams.push({...source,key:'lighter',server:'Light',bandwidth:1950000,play_url:'/media/light.m3u8'})
   server.config.resolve=()=>({streams,captions:[]})

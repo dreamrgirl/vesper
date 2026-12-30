@@ -37,7 +37,7 @@ origin, language, captions }] }`. Nothing upstream knows which site a stream cam
   as `&o=` so new CDN hostnames need no server change.
 - `language` is the audio language the provider advertises. `/api/resolve?orig=<code>`
   tags each stream `original: true|false|null` against TMDB's `original_language`, sorts
-  originals first, and the player prefers them (fastest manifest within the group).
+  originals first and then prefers the largest picture within each group.
 - `/api/probe?url=&bytes=&o=` measures TTFB (and throughput for progressive files) so the
   player can rank sources before playing. Dead/429 streams score last.
 
@@ -87,22 +87,11 @@ What made the difference:
   `partial: true`; late providers still fill the cache, so the next call is complete.
 - **Boot warm-up** (wasm encoder + TLS to providers) and **next-episode prefetch** 1 s
   after an episode resolves.
-- **Authored quality probe** of each HLS master (700 ms max, cached 6 h) so streams sort
-  original-audio first, then 1080p/720p/480p.
+- A cached metadata probe reads the HLS master or DASH manifest with a 1.2 second deadline. It reports the largest picture and any identified spoken languages. The resolver keeps distinct audio choices even when they share a URL.
 
-## 1080p rule
+## Original audio and resolution
 
-A source counts as HD when its **width is ≥ 1920** (or height ≥ 1080) — films are
-letterboxed, so a 1080p master is usually 1920x800. `server/quality.mjs` parses the HLS
-master for the real `RESOLUTION=` and keeps `width` + `height` on every stream.
-
-Ordering: original audio first → HD before non-HD when no original-language stream is HD
-→ larger frame first. If no stream reaches 1920 wide, the resolve waits once for the
-VidCore gap filler (browser mint, ~10–18 s) so the first answer already carries 1080p;
-if a manifest probe timed out and quality is unknown, the fill runs in the background.
-
-Measured on 12 titles: all have a ≥1920-wide source (VidRock alone for 11, VidCore for
-the one that caps at 720p). Inception plays at 1920x800 with a ~150 s buffer.
+The resolver compares the title’s original language with provider and manifest tags. A 720p original ranks ahead of an HD dub. Unknown languages remain unverified. The player only changes languages in response to the viewer. The optional HD minimum also accepts cinema crops at least 1920 pixels wide and 720 lines tall. The player checks decoded dimensions during playback.
 
 ## Providers (3)
 | provider | what it gives | how |
@@ -127,9 +116,7 @@ Kill switch: `SUBS_ONLINE=0`. `/api/health` → `temporarySubtitles: {files, mb}
   VTT subtitles) and **vidlink** (DASH 480p HEVC + mp4 fallback). Everything else probed
   (embed.su, vidbinge, vidfast, vidsrc.*, 111movies, moviesapi, vidcore) was parked,
   Cloudflare-blocked or obfuscated.
-- vidrock's language labels drive the original/dub choice; vidlink streams carry no
-  language, so they land under "Other sources".
-- No parallel fetching yet — that is the next step for buffering.
+- Some VidLink streams omit a top-level language. A DASH audio tag such as `kor` still identifies Korean. Unlabelled files remain available for manual selection.
 
 ## Next
 1. Parallel segment/range prefetch + mirror racing across the vidrock servers.

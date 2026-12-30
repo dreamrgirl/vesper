@@ -70,6 +70,7 @@ test('HLS → DASH → progressive MP4 → HLS preserves paused time, speed, vol
 
 for (const [key,index] of [['HLS',0],['DASH',1]]) {
   test(key+' changes actual adaptive representation and returns to Auto while playing',async({page,server})=>{
+    server.config.original=sources[index].language_code
     server.config.resolve=()=>({streams:[sources[index]],captions:[]})
     await start(page)
     await ready(page)
@@ -233,7 +234,8 @@ test('empty captions refresh once, show the empty state and still support local 
 })
 
 test('bad first server falls back, empty results show Retry and never use the upstream URL',async({page,server})=>{
-  server.config.resolve=n=> n===1?{streams:[{...sources[2],key:'bad',play_url:'/media/missing.mp4'},sources[3]]}
+  server.config.resolve=n=> n===1?{streams:[{...sources[2],key:'bad',play_url:'/media/missing.mp4'},
+    {...sources[3],language:'English',language_code:'en',original:true}]}
     :n===2?{streams:[{kind:'file',url:'https://upstream.invalid/direct'}]}:{streams:[sources[2]]}
   await start(page)
   await ready(page)

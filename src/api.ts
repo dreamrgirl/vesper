@@ -1,12 +1,13 @@
 import type { Episode, MediaType, RemoteTitle, Season } from './catalog.ts'
 import { read, save } from './utils.ts'
+import { languageCode, languageName } from '../server/languages.mjs'
 
 type Json = Record<string,unknown>
 const object = (v: unknown): Json => v && typeof v === 'object' ? v as Json : {}
 const array = (v: unknown): unknown[] => Array.isArray(v) ? v : []
 const string = (v: unknown) => typeof v === 'string' ? v.trim() : ''
 const positive = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : undefined
-const defaultBase = 'http://localhost:8787'
+const developmentBase = 'http://localhost:8787'
 
 export function normalizeBase(value: string) {
   const url = new URL(value.trim())
@@ -15,17 +16,20 @@ export function normalizeBase(value: string) {
   return url.href.replace(/\/+$/,'')
 }
 
-function configuredBase() {
-  const env = import.meta.env?.VITE_API_BASE_URL
-  for (const value of [read('apiBase',''), env]) {
-    if (value) try { return normalizeBase(value) } catch { /* Try the next default. */ }
-  }
-  return defaultBase
+function validBase(value: string | undefined) {
+  try { return value ? normalizeBase(value) : '' } catch { return '' }
 }
-export const apiBase = configuredBase()
+export const apiDefault = validBase(import.meta.env?.VITE_API_BASE_URL) || developmentBase
+const initialOverride = read('apiBase','')
+export let apiBase = validBase(initialOverride) || apiDefault
+
+// Older Windows builds prefilled the developer URL and saved it even when
+// only another field changed. Only that exact, unconfirmed override can migrate.
+const legacyLocal = globalThis.location?.origin === 'https://vesper.localhost' &&
+  apiDefault.startsWith('https://') && apiBase === developmentBase && !read('localApiChosen',false)
 
 // A PC can resolve video locally while its party uses the web service.
-export const partyDefault = import.meta.env?.VITE_PARTY_BASE_URL || import.meta.env?.VITE_API_BASE_URL || apiBase
+export const partyDefault = import.meta.env?.VITE_PARTY_BASE_URL || validBase(import.meta.env?.VITE_API_BASE_URL) || apiBase
 export const partyOverride = read('partyBase','')
 function partyEndpoint() {
   for (const value of [partyOverride,partyDefault]) {
@@ -36,9 +40,11 @@ function partyEndpoint() {
 export const partyBase = partyEndpoint()
 
 export function setBase(value: string, partyValue = '') {
-  const base = value.trim() ? normalizeBase(value) : ''
+  const selected = value.trim() ? normalizeBase(value) : ''
+  const base = selected === apiDefault ? '' : selected
   const party = partyValue.trim() ? normalizeBase(partyValue) : ''
   save('apiBase', base)
+  save('localApiChosen', base === developmentBase)
   save('partyBase', party)
   if (read<string | null>('apiBase',null) !== base || read<string | null>('partyBase',null) !== party)
     throw Error('This browser blocked local settings.')
@@ -57,12 +63,20 @@ export function mediaUrl(value: unknown) {
 }
 
 type Params = Record<string,string | number | undefined>
-async function json(path: string, params: Params, signal: AbortSignal) {
-  const url = new URL(apiBase + '/api/' + path)
+async function json(path: string, params: Params, signal: AbortSignal, base = apiBase) {
+  const url = new URL(base + '/api/' + path)
   for (const [key,value] of Object.entries(params)) if (value !== undefined && value !== '') url.searchParams.set(key,String(value))
-  const response = await fetch(url, {
-    signal: AbortSignal.any([signal,AbortSignal.timeout(30000)]),
+  // The hosted catalogue can be waking from idle. Give the initial request
+  // time to finish and retry a dropped connection once within the same budget.
+  const hostedHome = path === 'home' && base === apiDefault && url.protocol === 'https:'
+  const deadline = AbortSignal.any([signal,AbortSignal.timeout(hostedHome ? 75000 : 30000)])
+  const request = () => fetch(url, {
+    signal: deadline,
     cache: 'no-store', credentials: 'omit', headers: { Accept: 'application/json' },
+  })
+  const response = await request().catch(error => {
+    if (!hostedHome || deadline.aborted || !(error instanceof TypeError)) throw error
+    return request()
   })
   if (!response.ok) throw Error('Request failed (' + response.status + ')')
   const data = object(await response.json())
@@ -97,7 +111,12 @@ function titles(list: unknown) {
 
 export interface Shelf {title: string, items: RemoteTitle[]}
 export async function home(signal: AbortSignal) {
-  const data = await json('home',{},signal)
+  let restored = false
+  const data = await json('home',{},signal).catch(error => {
+    if (!legacyLocal || apiBase !== developmentBase || signal.aborted || !(error instanceof TypeError)) throw error
+    restored = true
+    return json('home',{},signal,apiDefault)
+  })
   const rows: Shelf[] = array(data.rows).flatMap(value => {
     const row = object(value)
     const items = titles(row.items)
@@ -105,7 +124,16 @@ export async function home(signal: AbortSignal) {
   })
   const hero = parseTitle(data.hero) ?? rows[0]?.items[0]
   if (!hero) throw Error('No titles available.')
-  return {hero,rows}
+  signal.throwIfAborted()
+  if (legacyLocal && apiBase === developmentBase && read('apiBase','') === initialOverride) {
+    if (restored) {
+      // Commit only after a valid catalogue. Leave the party URL and all
+      // watch progress untouched, including when the default is offline.
+      apiBase = apiDefault
+      save('apiBase','')
+    } else save('localApiChosen',true)
+  }
+  return {hero,rows,restored}
 }
 export async function browse(type: MediaType, page: number, signal: AbortSignal) {
   const data = await json('browse',{type,page},signal)
@@ -169,7 +197,7 @@ export interface Caption {
   temporary?: boolean
   name?: string
 }
-export interface Resolution {streams: Stream[], captions: Caption[], partial: boolean}
+export interface Resolution {streams: Stream[], captions: Caption[], partial: boolean, original: string}
 const providers: Record<string,string> = {vidlink:'VidLink',vidrock:'VidRock',vidcore:'VidCore',opensubtitles:'OpenSubtitles'}
 function provider(name: string) {
   const key = name.toLowerCase()
@@ -188,7 +216,8 @@ function tracks(values: unknown): Caption[] {
   })
 }
 
-export function resolution(data: Json): Resolution {
+export function resolution(data: Json, titleLanguage?: string): Resolution {
+  const original = languageCode(titleLanguage) || languageCode(data.original_language) || languageCode(data.original)
   const streams: Stream[] = []
   for (const value of array(data.streams)) {
     const s = object(value)
@@ -200,15 +229,17 @@ export function resolution(data: Json): Resolution {
     const providerName = provider(string(s.providerName) || string(s.provider))
     const height = positive(s.height) || positive(string(s.quality).match(/^(\d+)p?$/i)?.[1])
     const server = string(s.server) || providerName || 'Server ' + (streams.length+1)
+    const code = languageCode(s.language_code) || languageCode(s.language) || (s.original === true ? original : '')
+    const label = languageName(code) || string(s.language) || 'Unknown language'
     streams.push({
       kind, play_url, key: string(s.key) || [providerName, server, s.language, kind,play_url].join('|'),
       hd_play_url:kind === 'hls' ? mediaUrl(s.hd_play_url) || undefined : undefined,
       width:positive(s.width), bandwidth:positive(s.bandwidth),
-      server, providerName, height, language:string(s.language) || string(s.language_code) || 'Unknown language',
-      language_code:string(s.language_code), original:typeof s.original === 'boolean' ? s.original : null,
+      server, providerName, height, language:label, language_code:code,
+      original:code && original ? code === original : typeof s.original === 'boolean' && (code || s.original) ? s.original : null,
     })
   }
-  return { streams, captions: tracks(data.captions), partial:data.partial === true }
+  return { streams, captions: tracks(data.captions), partial:data.partial === true, original }
 }
 
 function mediaQuery(t: RemoteTitle, episode?: Episode) {
@@ -255,10 +286,17 @@ export async function fetchCaption(caption: Caption, signal: AbortSignal) {
 
 // Deliver the first usable source immediately, then expand the menus at most once.
 // Closing the player cancels the timer as well as any outstanding HTTP request.
-export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, signal: AbortSignal) {
+export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, signal: AbortSignal, metadata?: Promise<void>) {
   const params = mediaQuery(t,ep)
   const data = await json('resolve',params,signal)
-  const first = resolution(data)
+  // Older catalogues only supplied the language on the details endpoint.
+  // Resolve in parallel, but do not guess when those details arrive last.
+  if (!t.original_language && !data.original_language && !data.original &&
+      !array(data.streams).some(s => object(s).original === true)) {
+    await metadata
+    signal.throwIfAborted()
+  }
+  const first = resolution(data,t.original_language)
   yield first
   if (!first.partial) return
   signal.throwIfAborted()
@@ -270,5 +308,5 @@ export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, s
   // Older backends expect an identical retry. The shared resolver can keep
   // this one follow-up open until the outstanding providers have finished.
   const followup = data.wait_for_providers === true ? {...params,complete:1} : params
-  yield resolution(await json('resolve',followup,signal))
+  yield resolution(await json('resolve',followup,signal),t.original_language)
 }

@@ -2,38 +2,16 @@
 // here they are merged, de-duplicated and labelled with an ISO 639-1 code.
 import { withTimeout } from './cache.mjs';
 
-// English name / native name -> ISO 639-1. Keep the list small and high-signal;
-// unknown names still pass through with a slugged code.
-const CODES = {
-  english: 'en', hindi: 'hi', 'हिन्दी': 'hi', arabic: 'ar', 'اَلْعَرَبِيَّةُ': 'ar', 'العربية': 'ar',
-  bengali: 'bn', 'বাংলা': 'bn', chinese: 'zh', '中文': 'zh', '简体中文': 'zh', '繁體中文': 'zh',
-  czech: 'cs', danish: 'da', dutch: 'nl', finnish: 'fi', french: 'fr', 'français': 'fr',
-  german: 'de', 'deutsch': 'de', greek: 'el', hebrew: 'he', hungarian: 'hu', indonesian: 'id',
-  italian: 'it', 'italiano': 'it', japanese: 'ja', '日本語': 'ja', korean: 'ko', '한국어': 'ko',
-  malay: 'ms', norwegian: 'no', persian: 'fa', polish: 'pl', 'polski': 'pl', portuguese: 'pt',
-  'português': 'pt', romanian: 'ro', russian: 'ru', 'русский': 'ru', spanish: 'es', 'español': 'es',
-  swedish: 'sv', tamil: 'ta', telugu: 'te', thai: 'th', turkish: 'tr', 'türkçe': 'tr',
-  ukrainian: 'uk', vietnamese: 'vi', filipino: 'tl', serbian: 'sr', croatian: 'hr', bulgarian: 'bg',
-  slovak: 'sk', slovenian: 'sl', catalan: 'ca', icelandic: 'is', urdu: 'ur', malayalam: 'ml',
-  kannada: 'kn', marathi: 'mr', gujarati: 'gu', punjabi: 'pa', swahili: 'sw', afrikaans: 'af',
-  estonian: 'et', latvian: 'lv', lithuanian: 'lt', bosnian: 'bs', albanian: 'sq', macedonian: 'mk',
-  georgian: 'ka', armenian: 'hy', kazakh: 'kk', kurdish: 'ku', somali: 'so', amharic: 'am',
-  nepali: 'ne', sinhala: 'si', burmese: 'my', khmer: 'km', lao: 'lo', mongolian: 'mn', uzbek: 'uz',
-  pashto: 'ps', tajik: 'tg', azerbaijani: 'az', belarusian: 'be', irish: 'ga', welsh: 'cy',
-  basque: 'eu', galician: 'gl', latin: 'la', 'english (us)': 'en', 'english (uk)': 'en',
-  'brazilian portuguese': 'pt', 'portuguese (br)': 'pt', 'castilian spanish': 'es',
-  'spanish (es)': 'es', 'chinese (simplified)': 'zh', 'chinese (traditional)': 'zh',
-  'malayalam': 'ml', 'assamese': 'as', 'bhojpuri': 'bho',
-};
+import { CODES } from './languages.mjs';
 
 export function codeOf(language) {
   if (!language) return 'und';
   const key = String(language).trim().toLowerCase();
   if (key.length === 2) return key;
-  if (CODES[key]) return CODES[key];
+  if (Object.hasOwn(CODES, key)) return CODES[key];
   // "English - SDH", "Portuguese (BR)" … strip decorations
   const bare = key.replace(/\s*[\(\[].*?[\)\]]/g, '').replace(/\s*[-–|].*$/, '').trim();
-  if (CODES[bare]) return CODES[bare];
+  if (Object.hasOwn(CODES, bare)) return CODES[bare];
   return bare.replace(/[^a-z]/g, '').slice(0, 8) || 'und';
 }
 
