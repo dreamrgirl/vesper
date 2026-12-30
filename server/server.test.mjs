@@ -75,6 +75,12 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   t.after(()=>gates.forEach(g=>g.resolve()));
   for (const [i,p] of slowProviders.entries()) {
     p.resolve = async ctx => {
+      if (ctx.tmdbId === '102') {
+        if (i === 0) return {streams:[],issue:'http_403'};
+        if (i === 1) return {streams:[],issue:'https://private.invalid/path?token=secret'};
+        if (i === 2) return {streams:[],issue:'timeout'};
+        return {streams:[]};
+      }
       if (ctx.tmdbId !== '101') return {streams:[]};
       hits[i]++;
       await gates[i].promise;
@@ -159,6 +165,7 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   assert.equal(health.playback.originalAudio,true);
   assert.equal(requests,2);
   assert.equal(health.playback.providerUpdates,true);
+  assert.equal(health.playback.providerDiagnostics,true);
   const all = (await get('/api/providers')).providers.filter(p=>p.background).map(p=>p.name);
   assert.deepEqual(all,['VidFast','Videasy','VixSrc','VidSpark','RiveStream']);
   providers.splice(0,providers.length,{id:'empty',resolve:async()=>({streams:[]})});
@@ -188,10 +195,42 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   }
   const done = await get(watch);
   assert.equal(done.streams[0].providerName,'RiveStream');
-  assert.deepEqual(done.source_status,{checked:5,pending:[],unavailable:['Videasy','VidSpark']});
+  assert.deepEqual(done.source_status,{checked:5,pending:[],unavailable:['Videasy','VidSpark'],issues:{Videasy:'player_error'}});
+  const denied = watch.replace('tmdb=101','tmdb=102');
+  await get(denied);
+  for (let i=0;i<5;i++) {
+    const progress = await get(denied+'&after='+i);
+    assert.equal(progress.source_status.issues.VidFast,'http_403');
+    assert.ok(!JSON.stringify(progress).includes('secret'));
+  }
+  assert.deepEqual((await get(denied)).source_status.issues,{VidFast:'http_403',VixSrc:'timeout'});
   assert.deepEqual(hits,[1,1,1,1,1]);
   assert.deepEqual((await get(watch+'&after=5')).streams,[]);
   assert.equal((await fetch(api+watch+'&after=-1')).status,400);
   ws.send(JSON.stringify({op:'leave'}));
   await once(ws,'close');
+});
+
+test('a refused page never reaches playback controls and the browser slot is released', async () => {
+  const { makeProvider } = await import('./providers/embedpage.mjs');
+  const events = [];
+  let response;
+  const provider = makeProvider({id:'test', name:'Test', page:()=> 'https://test.invalid/'}, async () => ({
+    newPage: async () => ({
+      route() {}, on() {},
+      goto() { events.push('navigate'); return response(); },
+      waitForTimeout() { events.push('wait'); },
+      evaluate() { events.push('interact'); },
+    }),
+    close:async()=>{events.push('close');},
+  }));
+  for (const status of [401,403,429,503]) {
+    response = () => ({ ok:()=>false, status:()=>status });
+    assert.deepEqual(await provider.resolve({}),{streams:[], issue:'http_'+status});
+  }
+  response = () => { throw Object.assign(Error('private'),{name:'TimeoutError'}); };
+  assert.deepEqual(await provider.resolve({}),{streams:[],issue:'timeout'});
+  response = () => { throw Error('private'); };
+  assert.deepEqual(await provider.resolve({}),{streams:[],issue:'navigation_failed'});
+  assert.deepEqual(events,Array.from({length:6},()=>['navigate','close']).flat());
 });

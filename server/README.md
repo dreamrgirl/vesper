@@ -104,6 +104,8 @@ Disable the filler with `VIDCORE=0`. With no suitable browser, `/api/health` rep
 
 VidFast, Videasy, VixSrc, VidSpark and RiveStream run in a separate background queue. Use `SLOW_PROVIDERS=0` to disable these checks. Viewers of the same title, episode and original language share results. The queue runs one lookup at a time and only starts the next one while a viewer is listening. See the [incremental resolve contract](../API.md).
 
+Check `/api/health` for `playback.providerDiagnostics`. When a provider refuses a page request, Vesper closes that browser immediately and records a short code in `source_status.issues`. For example, `http_403` means that site refused the server request, while `browser_unavailable` means the service could not start its browser. The public response omits page content, exception text and upstream addresses from diagnostics.
+
 ## Temporary subtitles
 
 Titles that ship no subtitles from any provider get one from OpenSubtitles' public REST

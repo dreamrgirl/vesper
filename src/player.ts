@@ -1,4 +1,5 @@
 import * as api from './api.ts'
+import { vidFastLink } from './provider-player.ts'
 import { SoundBoost, boostMode, type Boost } from './sound.ts'
 import { StreamingSession } from './streaming.ts'
 import { audioChoice, type AudioChoice } from './audio.ts'
@@ -330,6 +331,7 @@ export class Player {
     if (event === 'left' && !this.host.classList.contains('in-party')) return
     const guest = this.host.classList.contains('party-guest')
     this.partyControls()
+    if (this.menu === 'audio') this.refreshMenu()
     if (event === 'left' || event === 'ended') {
       this.holdForInvite = this.restoring = this.blocked = this.guestPaused = this.hostAway = false
       if (guest) {
@@ -891,6 +893,13 @@ export class Player {
     }
     this.fitCaption()
   }
+  private providerLink() {
+    if (!this.streaming?.offerVidFast) return
+    const position = this.streaming.state === 'ready' ? this.video.currentTime :
+      getPosition(this.title,this.ep)?.elapsed ?? 0
+    return vidFastLink(this.title,this.ep,position)
+  }
+
   private renderMenu() {
     if (!this.menu) return
     this.panel.className = 'panel-' + this.menu
@@ -900,9 +909,12 @@ export class Player {
         if (this.failedSeasons.has(this.season)) this.el('.ep-rows').innerHTML =
           '<button class="season-status" data-do="retry-season">Couldn’t load episodes. Retry</button>'
         break
-      case 'audio':
-        this.panel.innerHTML = audioMenu(this.streaming,this.sound.mode,this.sound.available)
+      case 'audio': {
+        const href = this.providerLink()
+        this.panel.innerHTML = audioMenu(this.streaming,this.sound.mode,this.sound.available,
+          href ? {href,party:this.party.host ? 'host' : this.party.guest ? 'guest' : 'none'} : undefined)
         break
+      }
       case 'quality':
         this.panel.innerHTML = qualityMenu(this.streaming!)
         break
@@ -935,7 +947,7 @@ export class Player {
     this.fitCaption()
     this.panel.scrollTop = 0
     this.panel.querySelector<HTMLElement>('[aria-current]')?.scrollIntoView({block:'nearest'})
-    if (this.keyboard) this.panel.querySelector<HTMLElement>('select, input:checked:enabled, button[aria-pressed="true"],button')?.focus()
+    if (this.keyboard) this.panel.querySelector<HTMLElement>('select, input:checked:enabled, button[aria-pressed="true"],button,a.provider-link')?.focus()
     this.wake()
   }
   private closeMenu() {
@@ -952,6 +964,18 @@ export class Player {
   }
   private clicked(e: MouseEvent) {
     const target = e.target as HTMLElement
+    const link = target.closest<HTMLAnchorElement>('a[data-do="vidfast"]')
+    if (link) {
+      const href = this.providerLink()
+      if (!href) { e.preventDefault(); return }
+      // Refresh the timestamp during the user gesture, not on every frame.
+      link.href = href
+      if (this.party.guest) this.guestPaused = true
+      this.streaming?.pauseForExternalPlayer()
+      this.remember()
+      this.reportPlayback()
+      return
+    }
     const button = target.closest<HTMLButtonElement>('button')
     const what = button?.dataset.do ?? ''
     if (this.party.guest && (button?.dataset.action === 'episode' ||
@@ -1072,7 +1096,7 @@ export class Player {
       this.wake()
       return
     }
-    if (target.matches('select')) return
+    if (target.matches('select') || (target.matches('a.provider-link') && key === 'enter')) return
     if (key === 'escape') {
       if (this.menu) { e.preventDefault(); this.closeMenu() }
       return
@@ -1081,7 +1105,7 @@ export class Player {
     if (this.menu && (key === 'arrowdown' || key === 'arrowup')) {
       e.preventDefault()
       this.keyboard = true
-      const choices = [...this.panel.querySelectorAll<HTMLElement>('button,select')]
+      const choices = [...this.panel.querySelectorAll<HTMLElement>('button,select,a.provider-link')]
       const i = choices.indexOf(target)
       choices[(i + (key === 'arrowup' ? -1 : 1) + choices.length) % choices.length]?.focus()
       return
@@ -1144,11 +1168,12 @@ export class Player {
     this.party.status('error')
     if (this.party.host) this.sendTime(this.party.position,false)
     this.buffer(false)
-    this.closeMenu()
+    if (this.menu !== 'audio') this.closeMenu()
     this.host.classList.remove('quiet')
     this.host.classList.add('unavailable')
     this.el('.error').hidden = false
     const checking = !!this.streaming?.status?.pending.length && !this.streaming.streams.length
+    const offerViewer = !!this.providerLink()
     const audioUnavailable = this.streaming?.audioUnavailable
     const original = this.streaming?.originalName
     const hdUnavailable = this.streaming?.hdUnavailable
@@ -1162,10 +1187,11 @@ export class Player {
       : hdUnavailable ? 'No server could play this audio at 1080p or higher.' +
         (rejected ? ' A server supplied ' + rejected.width + ' × ' + rejected.height + '.' : '')
         : this.streaming?.streams.length ? 'These servers couldn’t play the video. Retry or choose a server.'
+        : offerViewer ? 'No in-player source is available. Choose Audio & servers to try VidFast in your browser.'
         : 'No playable streams were found. Check your connection or try again later.'
     const servers = this.host.querySelector<HTMLElement>('[data-do="servers"]')
     if (servers) {
-      servers.hidden = !this.streaming?.streams.length && !checking
+      servers.hidden = !this.streaming?.streams.length && !checking && !offerViewer
       servers.className = 'action ' + (audioUnavailable ? 'primary' : 'secondary')
       this.el('[data-do="retry"]').className = 'action ' + (audioUnavailable ? 'secondary' : 'primary')
     }

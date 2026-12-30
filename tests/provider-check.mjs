@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 import { sources, tracks } from './service.mjs'
-import { button, current, play, ready, video } from './party-helpers.mjs'
+import { button, current, paused, play, ready, video } from './party-helpers.mjs'
 
 export const names = ['VidFast','Videasy','VixSrc','VidSpark','RiveStream']
 export const status = (checked,unavailable=[]) => ({checked,pending:names.slice(checked),unavailable})
@@ -67,4 +67,49 @@ export async function checkProviders(page,server,url) {
     await button(page,'back').click()
     await expect(page.locator('#player')).toBeHidden()
   } finally {gates.forEach(g=>g.resolve())}
+}
+
+// Do not open a real third-party browser on Windows. Inspect the live link
+// at activation time, after the player's own handler has run.
+export async function checkDenied(page,server,url) {
+  server.config.original='en'
+  server.config.resolve=()=>({
+    streams:[low],captions:tracks,
+    source_status:{...status(5,['VidFast','Videasy','VixSrc']),issues:{
+      VidFast:'http_403',Videasy:'timeout',VixSrc:'https://invalid.example/private?secret=notpublic',
+    }},
+  })
+  await page.goto(url)
+  await page.locator('#enter').click()
+  await play(page)
+  await ready(page)
+  await page.keyboard.press('a')
+  const menu=page.locator('#options')
+  const direct=menu.getByRole('link',{name:/Open VidFast/})
+  await expect(direct).toContainText('Server access denied')
+  await expect(direct).toContainText('May show ads')
+  await expect(direct).toHaveAttribute('rel','noopener noreferrer')
+  await expect(direct).toHaveAttribute('target','_blank')
+  await expect(menu).toContainText('Request timed out')
+  await expect(menu).not.toContainText('notpublic')
+  await expect(menu.locator('button[aria-pressed=true]')).toContainText('English · Original')
+  await video(page).evaluate(v=>{v.currentTime=9})
+  await expect.poll(()=>current(page)).toBeGreaterThan(9)
+  await page.evaluate(()=>{
+    document.addEventListener('click',e=>{
+      const a=e.target.closest('a.provider-link')
+      if(a) { e.preventDefault(); window.activatedUrl=a.href }
+    })
+  })
+  await direct.focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(()=>paused(page)).toBe(true)
+  const location=new URL(await page.evaluate(()=>window.activatedUrl))
+  expect(location.origin).toBe('https://vidfast.vc')
+  expect(location.pathname).toMatch(/^\/tv\/1\/\d+\/\d+$/)
+  expect([...location.searchParams.keys()]).toEqual(['startAt'])
+  expect(Math.abs(+location.searchParams.get('startAt')-await current(page))).toBeLessThan(1.1)
+  await page.keyboard.press('Escape')
+  await button(page,'back').click()
+  await expect(page.locator('#player')).toBeHidden()
 }

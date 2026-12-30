@@ -200,7 +200,12 @@ export interface Caption {
   temporary?: boolean
   name?: string
 }
-export interface SourceStatus {checked:number, pending:string[], unavailable:string[]}
+export interface SourceStatus {
+  checked: number
+  pending: string[]
+  unavailable: string[]
+  issues?: Record<string,string>
+}
 export interface Resolution {
   streams: Stream[]
   captions: Caption[]
@@ -255,8 +260,15 @@ export function resolution(data: Json, titleLanguage?: string): Resolution {
   }
   const state = object(data.source_status)
   const names = (values: unknown) => array(values).slice(0,20).map(value => provider(string(value))).filter(Boolean)
+  const unavailable = names(state.unavailable)
+  const issues = object(state.issues)
+  const failures = unavailable.flatMap(name => {
+    const code = string(issues[name])
+    return /^(?:http_[45]\d\d|busy|timeout|browser_unavailable|navigation_failed|player_error|no_source)$/.test(code) ? [[name,code]] : []
+  })
   const status = Array.isArray(state.pending) ? {
-    checked:positive(state.checked) ?? 0, pending:names(state.pending), unavailable:names(state.unavailable),
+    checked:positive(state.checked) ?? 0, pending:names(state.pending), unavailable,
+    ...(failures.length ? {issues:Object.fromEntries(failures)} : {}),
   } : undefined
   return { streams, captions: tracks(data.captions), partial:data.partial === true, original, status }
 }

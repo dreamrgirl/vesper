@@ -53,6 +53,7 @@ export class StreamingSession {
   minimumHD = false
   original = ''
   status?: SourceStatus
+  private vidFastSeen = false
   private upgrade?: {index:number, size:Dimensions, useLower:boolean}
   private lower = new Map<string,Dimensions>()
   private useLower = false
@@ -87,6 +88,9 @@ export class StreamingSession {
   get automatic() { return !this.best && !this.minimumHD && !this.height }
   get audioUnavailable() { return !!this.streams.length && this.state === 'failed' && !this.streams.some(s => s.original === true) }
   get originalName() { return languageName(this.original) }
+  get offerVidFast() {
+    return this.vidFastSeen && (this.state === 'failed' || !this.streams.some(s => s.providerName === 'VidFast'))
+  }
   private get requiresHD() { return this.minimumHD || this.manualHD || (this.best && !this.useLower) }
   private manualHD = false
   get hdUnavailable() { return this.requiresHD && (this.rejectedByManifest || Boolean(this.rejectedResolution)) }
@@ -95,6 +99,8 @@ export class StreamingSession {
     if (this.stopped) return
     const pending = !!this.status?.pending.length
     this.status = status
+    if (status?.pending.includes('VidFast') || status?.unavailable.includes('VidFast') ||
+        streams.some(s => s.providerName === 'VidFast')) this.vidFastSeen = true
     this.complete = final
     if (original) this.original = original
     for (const source of streams) {
@@ -203,6 +209,12 @@ export class StreamingSession {
     }
     const target = this.qualities.find(q => q.height === height)
     if (target) this.choose(target.source,height,isFullHD(target))
+  }
+
+  pauseForExternalPlayer() {
+    // A late original can still become ready while the other tab is open.
+    this.playWhenReady = false
+    this.video.pause()
   }
 
   togglePending() {

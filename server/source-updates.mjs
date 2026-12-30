@@ -1,5 +1,9 @@
 import { withTimeout } from './cache.mjs';
 
+// Do not let an arbitrary exception, upstream URL or response body leak into
+// cached results shared by multiple viewers.
+const issueCode = /^(?:http_[45]\d\d|busy|timeout|browser_unavailable|navigation_failed|player_error|no_source)$/;
+
 // One browser at a time across the service. Rotate between titles after
 // each provider, sharing a job with everyone watching the same episode.
 export function sourceUpdates({ providers, read, write, prepare, merge, waitMs = 15000 }) {
@@ -20,16 +24,20 @@ export function sourceUpdates({ providers, read, write, prepare, merge, waitMs =
       if (read(key)?.source_status !== status || !listeners.has(key)) return;
       const provider = providers[status.checked];
       let fresh = [];
+      let issue;
       try {
-        const response = await withTimeout(provider.resolve(ctx), 70000);
+        const lookup = Promise.resolve(provider.resolve(ctx)).catch(() => null);
+        const response = await withTimeout(lookup, 70000, {issue:'timeout'});
         if (response?.streams?.length) fresh = await prepare(response.streams, ctx);
-      } catch { /* A failed check leaves the previous sources intact. */ }
+        else if (typeof response?.issue === 'string' && issueCode.test(response.issue)) issue = response.issue;
+        else if (!response) issue = 'player_error';
+      } catch { issue = 'player_error'; }
       const latest = read(key);
       if (latest?.source_status !== status) return;
       let streams = latest.streams;
       if (fresh.length) {
         try { streams = merge(latest.streams, fresh, ctx); }
-        catch { /* Do not publish malformed provider data. */ }
+        catch { issue = 'player_error'; }
       }
       const available = streams.some(s => s.provider === provider.id && s.play_url);
       const next = {
@@ -37,6 +45,10 @@ export function sourceUpdates({ providers, read, write, prepare, merge, waitMs =
         pending: status.pending.slice(1),
         unavailable: available ? status.unavailable : [...status.unavailable, provider.name],
       };
+      if (status.issues || (!available && issue)) {
+        next.issues = { ...status.issues };
+        if (!available && issue) next.issues[provider.name] = issue;
+      }
       write(key, { ...latest, streams, source_status: next });
     } finally {
       scheduled.delete(status);

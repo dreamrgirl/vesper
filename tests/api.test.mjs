@@ -1,4 +1,5 @@
 import {test} from 'node:test'
+import {vidFastLink} from '../src/provider-player.ts'
 import assert from 'node:assert/strict'
 import {apiBase,normalizeBase,mediaUrl,parseTitle,resolution,captionLabel} from '../src/api.ts'
 import {titleKey,firstEpisode,nextEpisode,seasons,tmdb} from '../src/catalog.ts'
@@ -45,4 +46,24 @@ test('type and numeric TMDB id identify catalogue records, sparse seasons suppor
   assert.equal(nextEpisode(title,{season:5,number:4}),undefined)
   assert.equal(tmdb('/123.jpg','w1280'),'https://image.tmdb.org/t/p/w1280/123.jpg')
   assert.equal(tmdb('//unexpected.invalid/123.jpg','w1280'),'')
+})
+
+test('external viewers get a fixed destination and only valid public title coordinates',()=>{
+  const movie={type:'movie',id:12}
+  const tv={type:'tv',id:23}
+  assert.equal(vidFastLink(movie,undefined,NaN),'https://vidfast.vc/movie/12')
+  assert.equal(vidFastLink(tv,{season:0,number:7},34.72),'https://vidfast.vc/tv/23/0/7?startAt=34')
+  for (const title of [{...movie,local:true},{...movie,id:0},{...movie,id:'42?room=123'},
+    {...movie,id:Number.MAX_SAFE_INTEGER+1},{...movie,type:'other'}])
+    assert.equal(vidFastLink(title,undefined,12),undefined)
+  for (const ep of [undefined,{season:-1,number:3},{season:1,number:0},{season:2,number:'1'}])
+    assert.equal(vidFastLink(tv,ep,10),undefined)
+})
+
+test('only recognized failure codes for unavailable providers survive the API boundary',()=>{
+  const source_status={checked:3,pending:[],unavailable:['VidFast','Videasy','VidSpark']}
+  assert.deepEqual(resolution({source_status}).status,source_status)
+  const issues={VidFast:'http_403',Videasy:'https://private.invalid/?token=secret',VidSpark:'timeout',VixSrc:'http_500'}
+  assert.deepEqual(resolution({source_status:{...source_status,issues}}).status,
+    {...source_status,issues:{VidFast:'http_403',VidSpark:'timeout'}})
 })

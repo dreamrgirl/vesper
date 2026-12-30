@@ -223,3 +223,36 @@ test('host and guest reconnect after lost sockets and host reload, then return t
     await expect(page.locator('#party-count')).toHaveText('In the room · 1 of 8')
   } finally {await guest.close()}
 })
+
+test('opening VidFast pauses only the guest or the whole room for a host',async({page,server,browser})=>{
+  server.config.resolve=()=>({streams:[sources[2]],source_status:{checked:5,pending:[],unavailable:['VidFast']}})
+  const guest=await visitor(browser,server)
+  async function openExternal(viewer,hint) {
+    await viewer.keyboard.press('a')
+    const link=viewer.getByRole('link',{name:/Open VidFast/})
+    await expect(link).toContainText(hint)
+    await link.evaluate(a=>a.addEventListener('click',e=>e.preventDefault(),{once:true}))
+    await link.click()
+    await expect.poll(()=>paused(viewer)).toBe(true)
+    await viewer.keyboard.press('Escape')
+  }
+  try {
+    await enter(page,server)
+    const code=await create(page)
+    await enter(guest,server,'#party='+code)
+    await expect(page.locator('#party-count')).toHaveText('In the room · 2 of 8')
+    await back(page)
+    await play(page)
+    await Promise.all([ready(page),ready(guest)])
+    await openExternal(guest,'Outside party sync')
+    const at=await current(guest)
+    await expect.poll(()=>current(page)).toBeGreaterThan(at+1)
+    expect(await paused(guest)).toBe(true)
+    await guest.keyboard.press('k')
+    await ready(guest)
+    await synced(page,guest)
+    await openExternal(page,'Pauses your watch party')
+    await ready(guest,false)
+    await synced(page,guest,.2)
+  } finally {await guest.close()}
+})

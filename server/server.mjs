@@ -347,7 +347,7 @@ async function api(req, res, url) {
     return json(res, 200, {
       ok: true, providers: [...providers, ...background].map(({id,name}) => ({id,name})),
       gapFiller: { id: vidcore.id, name: vidcore.name, available: await vidcore.available() },
-      playback: { nativeHdPlaylists: true, originalAudio: true, providerUpdates: true },
+      playback: { nativeHdPlaylists: true, originalAudio: true, providerUpdates: true, providerDiagnostics: true },
       cache: cacheStats(), prefetch: prefetch.stats(), parties: parties.stats(),
       temporarySubtitles: subs.stats(), uptime: Math.round(process.uptime()),
     });
