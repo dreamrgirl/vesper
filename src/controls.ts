@@ -126,11 +126,12 @@ export function captionMenu({local,tracks,selected,on,size,delay,downloading,loa
 
 export function audioMenu(session: StreamingSession) {
   const buttons = orderedSources(session.streams).map(({s,i}) => {
+    const selected = session.index === i && session.state !== 'failed'
     const source = [s.providerName, s.server !== s.providerName ? s.server : '', s.height ? 'Up to ' + resolutionLabel({width:s.width || 0,height:s.height}) : ''].filter(Boolean)
     const label = s.language + (s.original === true ? ' · Original' : s.original === false ? ' · Dub' :
       s.language === 'Unknown language' ? '' : ' · Unverified')
-    return `<button data-do="source-${i}" aria-pressed="${session.index === i}">
-      <span>${esc(label)}<small>${esc(source.join(' · '))}</small></span>${i === session.index ? icon('check') : ''}
+    return `<button data-do="source-${i}" aria-pressed="${selected}">
+      <span>${esc(label)}<small>${esc(source.join(' · '))}</small></span>${selected ? icon('check') : ''}
     </button>`
   }).join('')
   const note = session.audioUnavailable

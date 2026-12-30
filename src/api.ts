@@ -1,6 +1,8 @@
 import type { Episode, MediaType, RemoteTitle, Season } from './catalog.ts'
 import { read, save } from './utils.ts'
 import { languageCode, languageName } from '../server/languages.mjs'
+import { dashMetadata, hlsAudio } from '../server/audio.mjs'
+import { trackSource } from './audio.ts'
 
 type Json = Record<string,unknown>
 const object = (v: unknown): Json => v && typeof v === 'object' ? v as Json : {}
@@ -181,6 +183,7 @@ export interface Stream {
   kind: 'hls' | 'dash' | 'file'
   language: string
   language_code: string
+  audioChecked?: boolean
   original: boolean | null
   height?: number
   width?: number
@@ -235,7 +238,7 @@ export function resolution(data: Json, titleLanguage?: string): Resolution {
       kind, play_url, key: string(s.key) || [providerName, server, s.language, kind,play_url].join('|'),
       hd_play_url:kind === 'hls' ? mediaUrl(s.hd_play_url) || undefined : undefined,
       width:positive(s.width), bandwidth:positive(s.bandwidth),
-      server, providerName, height, language:label, language_code:code,
+      server, providerName, height, language:label, language_code:code, audioChecked:s.audio_checked === true,
       original:code && original ? code === original : typeof s.original === 'boolean' && (code || s.original) ? s.original : null,
     })
   }
@@ -264,8 +267,12 @@ export async function fetchCaption(caption: Caption, signal: AbortSignal) {
   })
   if (!response.ok) throw Error('Subtitle download failed.')
   const limit = 10 * 1024 * 1024
-  if (Number(response.headers.get('content-length')) > limit) throw Error('Subtitle file is too large.')
-  if (!response.body) throw Error('Empty subtitles.')
+  return readLimited(response,limit,'Subtitle file is too large.')
+}
+
+async function readLimited(response: Response, limit: number, tooLarge: string) {
+  if (Number(response.headers.get('content-length')) > limit) throw Error(tooLarge)
+  if (!response.body) throw Error('Empty response.')
   const reader = response.body.getReader()
   const parts: BlobPart[] = []
   let length = 0
@@ -276,12 +283,38 @@ export async function fetchCaption(caption: Caption, signal: AbortSignal) {
       length += value.byteLength
       if (length > limit) {
         await reader.cancel()
-        throw Error('Subtitle file is too large.')
+        throw Error(tooLarge)
       }
       parts.push(value)
     }
   } finally { reader.releaseLock() }
   return new Blob(parts)
+}
+
+// Some older APIs omit the spoken language even when the MPD or HLS
+// master has it. Inspect a bounded number of unlabelled manifests only.
+// Never request a progressive file or a video segment to infer audio.
+async function checkAudio(result: Resolution, signal: AbortSignal) {
+  const candidates = result.streams.filter(s => !s.audioChecked && !s.language_code && s.kind !== 'file').slice(0,4)
+  const additions = await Promise.all(candidates.map(async source => {
+    try {
+      const response = await fetch(source.play_url, {
+        signal:AbortSignal.any([signal,AbortSignal.timeout(2200)]),credentials:'omit',
+      })
+      if (!response.ok) { await response.body?.cancel(); return [] }
+      const manifest = await (await readLimited(response,2_000_000,'Manifest too large.')).text()
+      const dash = source.kind === 'dash' ? dashMetadata(manifest) : undefined
+      const codes = dash ? dash.audio_tracks : hlsAudio(manifest)
+      if (!codes.length) return []
+      if (dash?.height) { source.width = dash.width; source.height = dash.height }
+      const first = codes.find(c => c === result.original) || codes[0]
+      Object.assign(source,trackSource(source,first,result.original),{key:source.key})
+      return codes.filter(c => c !== first).map(code => trackSource(source,code,result.original))
+    } catch { return [] }
+  }))
+  signal.throwIfAborted()
+  result.streams.push(...additions.flat())
+  return result
 }
 
 // Deliver the first usable source immediately, then expand the menus at most once.
@@ -297,7 +330,7 @@ export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, s
     signal.throwIfAborted()
   }
   const first = resolution(data,t.original_language)
-  yield first
+  yield first.partial ? first : await checkAudio(first,signal)
   if (!first.partial) return
   signal.throwIfAborted()
   await new Promise<void>((resolve,reject) => {
@@ -308,5 +341,5 @@ export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, s
   // Older backends expect an identical retry. The shared resolver can keep
   // this one follow-up open until the outstanding providers have finished.
   const followup = data.wait_for_providers === true ? {...params,complete:1} : params
-  yield resolution(await json('resolve',followup,signal),t.original_language)
+  yield await checkAudio(resolution(await json('resolve',followup,signal),t.original_language),signal)
 }

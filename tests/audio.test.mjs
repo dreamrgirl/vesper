@@ -23,7 +23,7 @@ test('a provider cannot promote a higher-resolution dub or mislabel a missing la
   const source = (key,language_code,height,width)=>({key,language_code,height,width,kind:'file',play_url:'/'+key})
   const pool = [source('dub','eng',2160,3840),source('unk','OST',1080),source('low','ko',720),source('wide','kor',800,1920)]
   const server = orderStreams(pool.flatMap(s=>audioStreams(s,'ko')))
-  assert.deepEqual(server.map(s=>s.key),['wide','low','unk','dub'])
+  assert.deepEqual(server.map(s=>s.key),['wide','low','dub','unk'])
   assert.equal(server.find(s=>s.key==='unk').original,null)
   const {streams}=resolution({streams:[{...pool[0],original:true},...pool.slice(1)],original:'Korean'})
   assert.equal(streams[0].original,false)

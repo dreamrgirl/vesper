@@ -9,7 +9,7 @@ import { createSession } from './dash.mjs';
 
 test('one port serves rooms, early resolution and shared streaming to eight HTTP clients', { timeout: 12_000 }, async t => {
   Object.assign(process.env, {
-    PORT:'0', RENDER:'true', WARMUP:'0', VIDCORE:'0', SUBS_ONLINE:'0', PROVIDER_BUDGET_MS:'3000',
+    PORT:'0', RENDER:'true', WARMUP:'0', VIDCORE:'0', SLOW_PROVIDERS:'0', SUBS_ONLINE:'0', PROVIDER_BUDGET_MS:'3000',
   });
   const tail = Promise.withResolvers(), slow = Promise.withResolvers();
   let requests = 0, fastCount = 0, slowCount = 0;

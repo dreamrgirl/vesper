@@ -31,9 +31,8 @@ const names = new Intl.DisplayNames('en', { type: 'language', fallback: 'none' }
 export function languageCode(input) {
   if (typeof input !== 'string') return '';
   const tag = input.trim().toLowerCase().replaceAll('_', '-');
-  const bare = tag.replace(/\s*[(\[].*$/, '').replace(/\s+[-–|·].*$/, '').trim();
-  if (Object.hasOwn(CODES, tag)) return CODES[tag];
-  if (Object.hasOwn(CODES, bare)) return CODES[bare];
+  const name = tag.replace(/\s*[(\[].*$/, '').replace(/\s+[-–|·].*$/, '').trim();
+  const bare = Object.hasOwn(CODES, tag) ? CODES[tag] : Object.hasOwn(CODES, name) ? CODES[name] : name;
   if (!/^[a-z]{2,3}(?:-[a-z0-9]{1,8})*$/.test(bare) || /^(und|mul|zxx|mis|ost)(-|$)/.test(bare)) return '';
   try {
     const code = new Intl.Locale(bare).language;

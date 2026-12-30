@@ -3,7 +3,7 @@ import { languageCode, languageName, pixels } from './languages.mjs';
 // Pick a language, then a picture. A higher-resolution dub must never
 // displace the original, even if its dimensions have not been measured.
 export function orderStreams(streams) {
-  const rank = s => s.original === true ? 0 : s.original === false ? 2 : 1;
+  const rank = s => s.original === true ? 0 : s.original === false ? 1 : 2;
   return streams.sort((a,b) => rank(a) - rank(b) || pixels(b) - pixels(a));
 }
 

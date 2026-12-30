@@ -15,7 +15,9 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { providers } from './providers/index.mjs';
-import { getSession } from './dash.mjs';
+import { getSession, dashQuality } from './dash.mjs';
+import { audioStreams, describeAudio, orderStreams } from './audio.mjs';
+import { languageCode, languageName as langName } from './languages.mjs';
 import { cached, get, set, stats as cacheStats, withTimeout } from './cache.mjs';
 import { resolutionQueue } from './resolution.mjs';
 import { collectCaptions, mergeCaptions } from './captions.mjs';
@@ -78,9 +80,6 @@ const tmdb = async (p, params = {}) => {
   });
 };
 
-const langNames = new Intl.DisplayNames(['en'], { type: 'language' });
-const langName = (code) => { try { return code ? langNames.of(code) : null; } catch { return null; } };
-
 // which site a media host expects as Referer/Origin (fallback when a stream has no origin)
 const ORIGIN = [
   [/hakunaymatata\.com$|fzmovies\.(net|cms)$/, 'https://vidlink.pro'],
@@ -121,6 +120,7 @@ const subFor = (u, origin) => `/api/sub?url=${encodeURIComponent(u)}${origin ? '
 const mapItem = (r) => ({
   id: r.id, type: r.media_type || (r.first_air_date ? 'tv' : 'movie'),
   title: r.title || r.name,
+  original_language: r.original_language || null,
   year: (r.release_date || r.first_air_date || '').slice(0, 4),
   poster: r.poster_path, backdrop: r.backdrop_path,
   rating: r.vote_average ? Math.round(r.vote_average * 10) / 10 : null,
@@ -166,21 +166,16 @@ function resolveKey({ type, tmdbId, season, episode, orig }) {
   return `resolve:${type}:${tmdbId}:${season}:${episode}:${orig || ''}`;
 }
 
-/** Enrich raw provider streams: quality probe, playable url, original-language flag, order. */
-function orderStreams(streams) {
-  const rank = (s) => (s.original === true ? 0 : s.original === null || s.original === undefined ? 1 : 2);
-  const size = (s) => (s.width || 0) * (s.height || 0);
-  const hdGap = !streams.some((s) => s.original === true && isHd(s));
-  const eff = (s) => (hdGap && isHd(s) ? -1 : rank(s));
-  streams.sort((a, b) => eff(a) - eff(b) || size(b) - size(a));
-  return streams;
-}
+
 
 async function measureQuality(streams) {
   await Promise.all(streams.map(async (s) => {
-    if (s.kind !== 'hls') return;
+    if (s.kind !== 'hls' && s.kind !== 'dash') return;
     const headers = { 'User-Agent': UA, ...(s.origin ? { Referer: s.origin + '/', Origin: s.origin } : {}) };
-    const q = await cached('q:' + (s.origin || '') + ':' + s.url, TTL.quality, () => hlsQuality(s.url, headers, 1200));
+    const q = await cached('q:' + (s.origin || '') + ':' + s.url, TTL.quality, () =>
+      s.kind === 'dash' ? dashQuality(s.url, UA, 1200) : hlsQuality(s.url, headers, 1200));
+    if (q?.audio_tracks) s.audio_checked = true;
+    if (q?.audio_tracks?.length) s.audio_tracks = q.audio_tracks;
     s.height = (q && q.height) || s.height || inferHeight(s.url) || null;
     if (q && q.width) s.width = q.width;
     else if (s.height && !s.width) s.width = Math.round((s.height * 16) / 9);
@@ -191,9 +186,7 @@ async function measureQuality(streams) {
 function prepareStreams(streams, ctx) {
   const origCode = ctx.orig || null;
   for (const s of streams) {
-    s.language = s.language || null;
-    s.language_code = s.language_code || null;
-    s.original = !s.language_code || !origCode ? null : (s.language_code === origCode ? true : false);
+    describeAudio(s, origCode);
     s.play_url = s.kind === 'dash' ? s.url : proxyFor(s.url, s.origin);
     if (s.kind === 'hls') s.hd_play_url = s.play_url + '&min_hd=1';
   }
@@ -202,7 +195,7 @@ function prepareStreams(streams, ctx) {
   // de-dup identical upstream urls (same file offered under two server names)
   const seen = new Set();
   return streams.filter((s) => {
-    const k = s.kind + '|' + s.url;
+    const k = JSON.stringify([s.kind, s.url, s.language_code]);
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
@@ -218,11 +211,12 @@ function snapshot(state, ctx, started) {
   }));
   const merged = mergeCaptions(lists, { original: origName || origCode });
   const rawCaps = merged.map((c) => ({ language: c.language, code: c.code, url: c.raw, type: c.type, origin: null }));
-  const out = orderStreams(state.streams.map((s) => ({ ...s, captions: rawCaps })));
+  const out = orderStreams(state.streams.flatMap(s => audioStreams({ ...s, captions: rawCaps }, origCode)));
   return {
     streams: out,
     captions: merged,
     original: origName || null,
+    original_language: languageCode(origCode) || null,
     errors: state.errors,
     timings: { ...state.timings, total: Date.now() - started },
   };
@@ -301,8 +295,11 @@ async function fillSlow(ctx, key) {
       const fresh = r.streams.filter((s) => !base.streams.some((x) => x.url === s.url));
       if (!fresh.length) continue;
       await measureQuality(fresh);
-      const merged = [...base.streams, ...fresh];
-      set(key, { ...base, streams: merged }, 300_000);
+      const latest = get(key);
+      if (!latest) return;
+      const added = fresh.flatMap(s => audioStreams(s, ctx.orig));
+      const streams = prepareStreams([...latest.streams, ...added], ctx);
+      set(key, { ...latest, streams }, 300_000);
       if (process.env.DEBUG) console.log('[slow]', key, p.id, '->', fresh[0].width + 'x' + fresh[0].height);
     }
   } catch { /* ignore */ } finally { slowFilling.delete(key); }
@@ -315,7 +312,7 @@ async function finishResolve(ctx, key, full) {
   set(key, full, TTL.resolve);
   if (!full.captions.length) void fillSubs(ctx, key).catch(() => {});
   void fillSlow(ctx, key).catch(() => {});
-  if (process.env.VIDCORE === '0' || full.streams.some(isHd)) return full;
+  if (process.env.VIDCORE === '0' || full.streams.some(s => isHd(s) && (!ctx.orig || s.original))) return full;
   const extra = (async () => {
     if (!(await vidcore.available())) return;
     const result = await vidcore.resolve(ctx);
@@ -323,7 +320,7 @@ async function finishResolve(ctx, key, full) {
     await measureQuality(result.streams);
     const base = get(key);
     if (!base) return;
-    const streams = prepareStreams([...base.streams, ...result.streams], ctx);
+    const streams = prepareStreams([...base.streams, ...result.streams.flatMap(s => audioStreams(s, ctx.orig))], ctx);
     const payload = { ...base, streams, timings: { ...base.timings, vidcore: 1 } };
     set(key, payload, 120_000);
     return payload;
@@ -367,7 +364,7 @@ async function api(req, res, url) {
     return json(res, 200, {
       ok: true, providers: providers.map((x) => ({ id: x.id, name: x.name })),
       gapFiller: { id: vidcore.id, name: vidcore.name, available: await vidcore.available() },
-      playback: { nativeHdPlaylists: true },
+      playback: { nativeHdPlaylists: true, originalAudio: true },
       cache: cacheStats(), prefetch: prefetch.stats(), parties: parties.stats(),
       temporarySubtitles: subs.stats(), uptime: Math.round(process.uptime()),
     });
