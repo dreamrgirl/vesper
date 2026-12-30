@@ -1,14 +1,13 @@
 // HLS master playlist → best resolution / bitrate, so streams can be ranked by quality
 // without downloading any media.
 //
-// Films are usually letterboxed (1920x800 for a 2.39:1 movie inside a 1080p frame), so
-// "1080p" is decided by the *width* (or a full 1080 height), never by height alone.
+// A 1920x800 cinema crop keeps its original pixels and aspect ratio.
 export function parseMaster(text) {
   let height = 0, width = 0, bandwidth = 0, variants = 0;
   for (const m of text.matchAll(/#EXT-X-STREAM-INF:([^\n]+)/g)) {
     variants++;
     const res = /RESOLUTION=(\d+)x(\d+)/.exec(m[1]);
-    const bw = /BANDWIDTH=(\d+)/.exec(m[1]);
+    const bw = /(?:^|,)\s*BANDWIDTH=(\d+)/.exec(m[1]);
     if (res) {
       const w = Number(res[1]), h = Number(res[2]);
       if (w * h > width * height) { width = w; height = h; }
@@ -25,9 +24,35 @@ export function inferHeight(url) {
   return h >= 240 && h <= 4320 ? h : 0;
 }
 
-/** True for 1080p-class sources, including letterboxed 1920x800 masters. */
+/** A ranking hint. The player checks the decoded frame before showing it. */
 export function isHd(s) {
-  return (s.width || 0) >= 1920 || (s.height || 0) >= 1080;
+  return s.height >= 1080 || (s.width >= 1920 && s.height >= 720);
+}
+
+// Native HLS has no JS resolution selector. Offer only eligible video variants,
+// keeping the original audio, subtitle, encryption and media-playlist tags.
+// Unlabelled variants need a decoder check when there is no known HD option.
+export function nativeHdMaster(text) {
+  const lines = text.split(/\r?\n/);
+  const variants = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('#EXT-X-STREAM-INF:')) continue;
+    const size = /\bRESOLUTION=(\d+)x(\d+)/i.exec(lines[i]);
+    let uri = i + 1;
+    while (uri < lines.length && (!lines[uri].trim() || lines[uri].trim().startsWith('#'))) uri++;
+    if (uri === lines.length) return null;
+    variants.push({ tag:i, uri, hd:size ? isHd({width:+size[1],height:+size[2]}) : null });
+  }
+  if (!variants.length) return text;
+  const hasHD = variants.some(v => v.hd);
+  const remove = new Set();
+  for (const v of variants) {
+    if (v.hd || (v.hd === null && !hasHD)) continue;
+    remove.add(v.tag);
+    remove.add(v.uri);
+  }
+  if (variants.every(v => remove.has(v.tag))) return null;
+  return lines.filter((_,i) => !remove.has(i)).join('\n');
 }
 
 export async function hlsQuality(url, headers, timeoutMs = 1500) {

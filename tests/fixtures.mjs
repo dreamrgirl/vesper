@@ -1,6 +1,6 @@
 // Generate deterministic test signals only. No catalogue media is downloaded.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, existsSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const dir = resolve('.dev/media')
@@ -8,7 +8,7 @@ mkdirSync(dir,{recursive:true})
 function ffmpeg(...args) {
   execFileSync('ffmpeg',['-loglevel','error','-nostdin','-y',...args],{cwd:dir,stdio:'inherit'})
 }
-if (!existsSync(resolve(dir,'complete-v1'))) {
+if (!existsSync(resolve(dir,'complete-v2'))) {
   const inputs = ['-f','lavfi','-i','testsrc2=size=640x360:rate=15:duration=36',
     '-f','lavfi','-i','anoisesrc=d=36:c=pink:r=44100:a=0.003:seed=55']
   const encode = ['-c:v','libx264','-g','30','-keyint_min','30','-sc_threshold','0',
@@ -17,10 +17,28 @@ if (!existsSync(resolve(dir,'complete-v1'))) {
   ffmpeg('-i','video.mp4','-c:v','libvpx-vp9','-c:a','libopus','-threads','2','-deadline','realtime',
     '-cpu-used','8','-b:v','180k','-vf','scale=320:180','video.webm')
   ffmpeg('-i','video.mp4','-vf','scale=480:270',...encode,'-movflags','+faststart','secondary.mp4')
-  const mapped = ['-i','video.mp4','-map','0:v','-map','0:v','-map','0:a','-filter:v:1','scale=320:180',...encode]
-  ffmpeg(...mapped,'-map','0:a','-f','hls','-var_stream_map','v:0,a:0 v:1,a:1','-hls_time','2',
+  ffmpeg('-f','lavfi','-i','testsrc=size=1920x1080:rate=15:duration=36','-i','video.mp4',
+    '-map','0:v','-map','1:a',...encode,'-movflags','+faststart','fullhd.mp4')
+  ffmpeg('-i','fullhd.mp4','-vf','crop=1920:800',...encode,'-movflags','+faststart','cinema.mp4')
+  const mapped = ['-i','fullhd.mp4','-map','0:v','-map','0:v','-map','0:v','-map','0:a',
+    '-filter:v:1','scale=640:360','-filter:v:2','scale=320:180',...encode]
+  ffmpeg(...mapped,'-map','0:a','-map','0:a','-f','hls','-var_stream_map','v:0,a:0 v:1,a:1 v:2,a:2','-hls_time','2',
     '-hls_playlist_type','vod','-master_pl_name','master.m3u8','-hls_segment_filename','s%v_%03d.ts','video%v.m3u8')
   ffmpeg(...mapped,'-f','dash','-seg_duration','2','-use_template','1','-use_timeline','1',
     '-adaptation_sets','id=0,streams=v id=1,streams=a','manifest.mpd')
-  writeFileSync(resolve(dir,'complete-v1'),'ok')
+  // A deliberately incorrect master label exercises the decoded frame check.
+  writeFileSync(resolve(dir,'fake.m3u8'),'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nvideo1.m3u8\n')
+  writeFileSync(resolve(dir,'sd.m3u8'),'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=640x360\nvideo1.m3u8\n')
+  writeFileSync(resolve(dir,'complete-v2'),'ok')
 }
+// Different bitrates keep both variants distinct. The first lies about its size.
+writeFileSync(resolve(dir,'backup.m3u8'),'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080\nvideo1.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nvideo0.m3u8\n')
+// One HLS media playlist changes to a low-resolution encode after four seconds.
+const change = readFileSync(resolve(dir,'video0.m3u8'),'utf8').replaceAll('\r\n','\n')
+  .replace(/s0_(\d+)\.ts/g,(path,n)=>Number(n)<2 ? path : 's1_'+n+'.ts')
+  .replace('#EXTINF:2.000000,\ns1_002.ts','#EXT-X-DISCONTINUITY\n#EXTINF:2.000000,\ns1_002.ts')
+writeFileSync(resolve(dir,'change.m3u8'),change)
+const wrongDash = readFileSync(resolve(dir,'manifest.mpd'),'utf8')
+  .replace(/bandwidth="\d+" width="1920" height="1080"/,'bandwidth="5000000" width="1920" height="1080"')
+  .replace(/bandwidth="\d+" width="640" height="360"/,'bandwidth="800000" width="1920" height="1080"')
+writeFileSync(resolve(dir,'backup.mpd'),wrongDash)

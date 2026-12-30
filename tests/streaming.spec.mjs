@@ -46,7 +46,7 @@ test('HLS → DASH → progressive MP4 → HLS preserves paused time, speed, vol
   await page.keyboard.press('3')
   const at=(await timeline(page)).at
   expect(at).toBeGreaterThan(10)
-  for (const [index,path] of [[1,'/media/manifest.mpd'],[2,'/media/secondary.mp4'],[0,'/media/master.m3u8']]) {
+  for (const [index,path] of [[1,'/media/manifest.mpd'],[2,'/media/fullhd.mp4'],[0,'/media/master.m3u8']]) {
     const before=requests(server,path).length
     await open(page,'audio')
     await expect(page.locator('#options')).toContainText('English · Original')
@@ -59,13 +59,13 @@ test('HLS → DASH → progressive MP4 → HLS preserves paused time, speed, vol
     expect(state.paused).toBe(true)
     expect(state.rate).toBe(1.5)
     expect(state.muted).toBe(true)
-    expect(state.height).toBeGreaterThan(0)
+    expect(state.height).toBe(1080)
     await expect(page.locator('.captions')).toContainText('first time')
   }
   await page.keyboard.press('Space')
   await expect.poll(async()=>(await timeline(page)).at).toBeGreaterThan(at+.25)
   expect(server.calls.some(c=>c.path.endsWith('.m4s'))).toBe(true)
-  expect(requests(server,'/media/secondary.mp4').some(c=>c.range)).toBe(true)
+  expect(requests(server,'/media/fullhd.mp4').some(c=>c.range)).toBe(true)
 })
 
 for (const [key,index] of [['HLS',0],['DASH',1]]) {
@@ -92,6 +92,8 @@ for (const [key,index] of [['HLS',0],['DASH',1]]) {
 }
 
 test('a height offered by a different server changes source without restarting playback',async({page,server})=>{
+  const smaller={...sources[2],width:480,height:270,play_url:'/media/secondary.mp4'}
+  server.config.resolve=()=>({streams:[sources[0],sources[1],smaller],captions:tracks})
   await start(page)
   await ready(page)
   await page.keyboard.press('ArrowRight')
@@ -109,14 +111,15 @@ test('a height offered by a different server changes source without restarting p
   await expect.poll(async()=>(await timeline(page)).at).toBeGreaterThan(at)
 })
 
-test('adaptive playback starts with the smallest HLS segment and enriches a source in place',async({page,server})=>{
-  const first={...sources[0],key:undefined,height:undefined}
+test('HD playback starts with a Full HD segment before the provider measures the source',async({page,server})=>{
+  const first={...sources[0],key:undefined,height:undefined,width:undefined}
   server.config.resolve=n=>n===1 ? {streams:[first],partial:true,wait_for_providers:true}
-    : {streams:[{...first,height:360},sources[2]],partial:false,captions:tracks}
+    : {streams:[{...first,height:1080,width:1920},sources[2]],partial:false,captions:tracks}
   await start(page)
   await ready(page)
   const segment=server.calls.find(c=>c.path.endsWith('.ts'))
-  expect(segment?.path).toBe('/media/s1_000.ts')
+  expect(segment?.path).toBe('/media/s0_000.ts')
+  expect((await timeline(page)).height).toBe(1080)
   await expect.poll(()=>requests(server,'/api/resolve').length).toBe(2)
   expect(requests(server,'/api/resolve')[1].query.complete).toBe('1')
   await open(page,'audio')
@@ -135,8 +138,8 @@ test('a stalled startup switches to a working server in the same language',async
   try {
     await start(page)
     await ready(page)
-    expect(requests(server,'/media/secondary.mp4').length).toBeGreaterThan(0)
-    expect(requests(server,'/media/video.mp4')).toHaveLength(0)
+    expect(requests(server,'/media/fullhd.mp4').length).toBeGreaterThan(0)
+    expect(requests(server,'/media/cinema.mp4')).toHaveLength(0)
   } finally {stalled.resolve()}
 })
 
@@ -235,12 +238,12 @@ test('bad first server falls back, empty results show Retry and never use the up
   await start(page)
   await ready(page)
   expect(requests(server,'/media/missing.mp4').length).toBeGreaterThan(0)
-  expect((await timeline(page)).height).toBe(360)
+  expect((await timeline(page)).height).toBe(800)
   await button(page,'next').click()
   await expect(page.locator('.error')).toContainText('No playable streams')
   await button(page,'retry').click()
   await ready(page)
-  expect((await timeline(page)).height).toBe(270)
+  expect((await timeline(page)).height).toBe(1080)
   await expect(page.locator('.error')).toBeHidden()
 })
 
@@ -316,7 +319,7 @@ test('the next episode keeps a selected audio server when available',async({page
   await ready(page)
   await open(page,'audio')
   await button(page,'source-3').click()
-  await expect.poll(()=>requests(server,'/media/video.mp4').length).toBeGreaterThan(0)
+  await expect.poll(()=>requests(server,'/media/cinema.mp4').length).toBeGreaterThan(0)
   await ready(page)
   await button(page,'next').click()
   await expect(page.locator('.now-playing')).toContainText('S1:E2')

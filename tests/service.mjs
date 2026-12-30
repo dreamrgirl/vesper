@@ -13,10 +13,10 @@ const title = (type,id,name) => ({
 const series = Array.from({length:10},(_,i)=>title('tv',i+1,i ? 'Test series ' + (i+1) : 'Season Test'))
 const movies = Array.from({length:9},(_,i)=>title('movie',i+1,i ? 'Test film ' + (i+1) : 'Feature Test'))
 export const sources = [
-  {key:'one',kind:'hls',server:'North',providerName:'VidRock',height:360,language:'English',language_code:'en',original:true,play_url:'/media/master.m3u8?token=abc%2Bdef',url:'https://upstream.invalid/video'},
-  {key:'two',kind:'dash',server:'East',providerName:'VidLink',height:360,language:'Tamil',language_code:'ta',original:false,play_url:'/media/manifest.mpd',url:'https://upstream.invalid/dash'},
-  {key:'three',kind:'file',server:'South',providerName:'VidLink',height:270,language:'English',language_code:'en',original:true,play_url:'/media/secondary.mp4'},
-  {key:'four',kind:'file',server:'West',height:360,language:'French',language_code:'fr',original:false,play_url:'/media/video.mp4'},
+  {key:'one',kind:'hls',server:'North',providerName:'VidRock',width:1920,height:1080,language:'English',language_code:'en',original:true,play_url:'/media/master.m3u8?token=abc%2Bdef',url:'https://upstream.invalid/video'},
+  {key:'two',kind:'dash',server:'East',providerName:'VidLink',width:1920,height:1080,language:'Tamil',language_code:'ta',original:false,play_url:'/media/manifest.mpd',url:'https://upstream.invalid/dash'},
+  {key:'three',kind:'file',server:'South',providerName:'VidLink',width:1920,height:1080,language:'English',language_code:'en',original:true,play_url:'/media/fullhd.mp4'},
+  {key:'four',kind:'file',server:'West',width:1920,height:800,language:'French',language_code:'fr',original:false,play_url:'/media/cinema.mp4'},
 ]
 export const tracks = [
   {source:'vidlink',url:'/api/sub?track=en',language:'English',code:'en',default:true,raw:'https://upstream.invalid/caption'},

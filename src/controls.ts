@@ -1,5 +1,6 @@
 import { captionLabel, type Caption } from './api.ts'
 import type { StreamingSession } from './streaming.ts'
+import { resolutionLabel } from './quality.ts'
 import { type Title, type Episode, epCode, nextEpisode } from './catalog.ts'
 import { type Icon, icon } from './icons.ts'
 import { esc } from './utils.ts'
@@ -30,7 +31,7 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean) {
   <div class="error" role="alert" hidden>
     ${icon('video')}<h2>Can’t play this video</h2><p></p>
     ${t.local ? '<button class="action primary" data-do="open">' + icon('folder') + 'Open another file</button>'
-      : '<div class="cta"><button class="action primary" data-do="retry">Retry</button><button class="action secondary" data-do="servers" hidden>Choose server</button></div>'}
+      : '<div class="cta"><button class="action primary" data-do="retry">Retry</button><button class="action secondary" data-do="allow-lower" hidden>Allow lower quality</button><button class="action secondary" data-do="servers" hidden>Choose server</button></div>'}
   </div>
   <div class="player-top chrome">
     ${control('back','back','Back to browse')}
@@ -124,7 +125,7 @@ export function captionMenu({local,tracks,selected,on,size,delay,downloading,loa
 
 export function audioMenu(session: StreamingSession) {
   const buttons = session.streams.map((s,i) => {
-    const source = [s.providerName, s.server !== s.providerName ? s.server : '', s.height ? s.height + 'p' : ''].filter(Boolean)
+    const source = [s.providerName, s.server !== s.providerName ? s.server : '', s.height ? 'Up to ' + resolutionLabel({width:s.width || 0,height:s.height}) : ''].filter(Boolean)
     const label = s.language + (s.original === true ? ' · Original' : s.original === false ? ' · Dub' : '')
     return `<button data-do="source-${i}" aria-pressed="${session.index === i}">
       <span>${esc(label)}<small>${esc(source.join(' · '))}</small></span>${i === session.index ? icon('check') : ''}
@@ -136,10 +137,13 @@ export function audioMenu(session: StreamingSession) {
 export function qualityMenu(session: StreamingSession) {
   const fixed = session.qualities
   const active = session.height
+  const actual = session.actual
   const buttons = fixed.map(q =>
-    option(q.height + 'p' + (q.language ? ' · ' + q.language : ''),'quality-' + q.height,q.height === active)).join('')
+    option((q.advertised ? 'Up to ' : '') + resolutionLabel(q) + (q.language ? ' · ' + q.language : ''),'quality-' + q.height,q.height === active)).join('')
   return '<h3>Video quality</h3><div class="choice">' +
-    option('Auto','quality-auto',!active) + buttons + '</div>'
+    (actual ? '<p class="option-status">' + (session.automatic ? 'Auto · ' : 'Playing at ') + resolutionLabel(actual) + ' · ' + actual.width + ' × ' + actual.height + '</p>' : '') +
+    option('1080p minimum','quality-hd',session.minimumHD) +
+    option('Auto','quality-auto',session.automatic) + buttons + '</div>'
 }
 
 export function speedMenu(value: number) {

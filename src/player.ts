@@ -1,5 +1,6 @@
 import * as api from './api.ts'
 import { StreamingSession, audioChoice, type AudioChoice } from './streaming.ts'
+import { resolutionLabel } from './quality.ts'
 import { epCode, line, nextEpisode, firstEpisode, sameEpisode, type RemoteTitle, type Episode, type Title } from './catalog.ts'
 import { cueFrame, readSubtitles, type Cue } from './captions.ts'
 import { audioMenu, qualityMenu, playerTitle, captionMenu, controls, episodeMenu, shortcutMenu, speedMenu, speeds, type Menu } from './controls.ts'
@@ -185,6 +186,7 @@ export class Player {
       this.streaming = new StreamingSession(v,at,{
         loading: () => {
           this.host.classList.remove('unavailable')
+          this.host.classList.add('checking-video')
           this.el('.error').hidden = true
           this.seek.disabled = true
           this.el('.loaded').style.width = '0%'
@@ -193,6 +195,7 @@ export class Player {
           if (this.party.host && !this.restoring) this.sendTime(this.party.position,false)
         },
         ready: play => {
+          this.host.classList.remove('checking-video')
           this.updateDuration()
           this.updateCaptions()
           if (this.party.guest || this.restoring) {
@@ -202,6 +205,9 @@ export class Player {
           else { v.pause(); this.buffer(false) }
         },
         changed: () => {
+          const size = this.streaming?.actual
+          const mode = this.streaming?.automatic ? 'Auto · ' : ''
+          this.button('quality','quality',size ? 'Video quality (Q) · ' + mode + resolutionLabel(size) : 'Video quality (Q)')
           if (this.menu === 'audio' || this.menu === 'quality') this.refreshMenu()
         },
         failed: () => this.error(),
@@ -496,6 +502,7 @@ export class Player {
   }
 
   private play() {
+    if (this.streaming && this.streaming.state !== 'ready') return
     const v = this.video
     v.play().catch(err => {
       if (v !== this.video || err.name === 'AbortError' || this.abort.signal.aborted) return
@@ -918,13 +925,14 @@ export class Player {
       this.closeMenu()
       this.remember()
       if (action.startsWith('source-')) session.choose(Number(action.slice(7)))
-      else session.quality(action === 'quality-auto' ? undefined : Number(action.slice(8)))
+      else session.quality(action === 'quality-hd' ? 'hd' : action === 'quality-auto' ? undefined : Number(action.slice(8)))
       if (session.current) this.preferredAudio = audioChoice(session.current)
       return
     }
     switch (action) {
       case 'party': this.room.show(); return
       case 'retry': this.open(this.title,this.ep); return
+      case 'allow-lower': this.streaming?.quality(); return
       case 'servers': this.openMenu('audio'); return
       case 'retry-season': void this.loadSeason(this.season); this.renderMenu(); return
       case 'back': this.close(); return
@@ -1067,12 +1075,19 @@ export class Player {
     this.host.classList.remove('quiet')
     this.host.classList.add('unavailable')
     this.el('.error').hidden = false
+    const hdUnavailable = this.streaming?.hdUnavailable
+    const rejected = this.streaming?.rejectedResolution
+    this.el('.error h2').textContent = hdUnavailable ? '1080p unavailable' : 'Can’t play this video'
     this.el('.error p').textContent = this.title.local
       ? 'The file may be damaged or use an unsupported codec. Try an H.264 MP4 or a WebM file.'
-      : this.streaming?.streams.length ? 'These servers couldn’t play the video. Retry or choose a server.'
+      : hdUnavailable ? 'No server could play this video at 1080p or higher.' +
+        (rejected ? ' A server supplied ' + rejected.width + ' × ' + rejected.height + '.' : '')
+        : this.streaming?.streams.length ? 'These servers couldn’t play the video. Retry or choose a server.'
         : 'No playable streams were found. Check your connection or try again later.'
     const servers = this.host.querySelector<HTMLElement>('[data-do="servers"]')
     if (servers) servers.hidden = !this.streaming?.streams.length
+    const lower = this.host.querySelector<HTMLElement>('[data-do="allow-lower"]')
+    if (lower) lower.hidden = !hdUnavailable
   }
   private flash(glyph: Icon, text = '') {
     const el = this.el('.feedback')

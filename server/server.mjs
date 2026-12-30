@@ -19,7 +19,7 @@ import { getSession } from './dash.mjs';
 import { cached, get, set, stats as cacheStats, withTimeout } from './cache.mjs';
 import { resolutionQueue } from './resolution.mjs';
 import { collectCaptions, mergeCaptions } from './captions.mjs';
-import { hlsQuality, inferHeight, isHd } from './quality.mjs';
+import { hlsQuality, inferHeight, isHd, nativeHdMaster } from './quality.mjs';
 import * as prefetch from './prefetch.mjs';
 import { attachParties } from './party.mjs';
 import * as vidcore from './providers/vidcore.mjs';
@@ -177,12 +177,12 @@ function orderStreams(streams) {
 
 async function measureQuality(streams) {
   await Promise.all(streams.map(async (s) => {
-    if (s.kind !== 'hls' || s.height) return;
+    if (s.kind !== 'hls') return;
     const headers = { 'User-Agent': UA, ...(s.origin ? { Referer: s.origin + '/', Origin: s.origin } : {}) };
-    const q = await cached('q:' + s.url, TTL.quality, () => hlsQuality(s.url, headers, 1200));
-    s.height = (q && q.height) || inferHeight(s.url) || null;
+    const q = await cached('q:' + (s.origin || '') + ':' + s.url, TTL.quality, () => hlsQuality(s.url, headers, 1200));
+    s.height = (q && q.height) || s.height || inferHeight(s.url) || null;
     if (q && q.width) s.width = q.width;
-    else if (s.height) s.width = Math.round((s.height * 16) / 9);
+    else if (s.height && !s.width) s.width = Math.round((s.height * 16) / 9);
     if (q && q.bandwidth) s.bandwidth = q.bandwidth;
   }));
 }
@@ -194,6 +194,7 @@ function prepareStreams(streams, ctx) {
     s.language_code = s.language_code || null;
     s.original = !s.language_code || !origCode ? null : (s.language_code === origCode ? true : false);
     s.play_url = s.kind === 'dash' ? s.url : proxyFor(s.url, s.origin);
+    if (s.kind === 'hls') s.hd_play_url = s.play_url + '&min_hd=1';
   }
   orderStreams(streams);
 
@@ -338,7 +339,13 @@ async function api(req, res, url) {
   }
 
   if (p === '/api/health') {
-    return json(res, 200, { ok: true, providers: providers.map((x) => ({ id: x.id, name: x.name })), gapFiller: { id: vidcore.id, name: vidcore.name, available: await vidcore.available() }, cache: cacheStats(), prefetch: prefetch.stats(), parties: parties.stats(), temporarySubtitles: subs.stats(), uptime: Math.round(process.uptime()) });
+    return json(res, 200, {
+      ok: true, providers: providers.map((x) => ({ id: x.id, name: x.name })),
+      gapFiller: { id: vidcore.id, name: vidcore.name, available: await vidcore.available() },
+      playback: { nativeHdPlaylists: true },
+      cache: cacheStats(), prefetch: prefetch.stats(), parties: parties.stats(),
+      temporarySubtitles: subs.stats(), uptime: Math.round(process.uptime()),
+    });
   }
 
   if (p === '/api/providers') return json(res, 200, { providers: providers.map((x) => ({ id: x.id, name: x.name })) });
@@ -577,6 +584,13 @@ async function api(req, res, url) {
       const ct = r.headers.get('content-type') || '';
       if (req.method !== 'HEAD' && (/mpegurl/i.test(ct) || /\.m3u8(\?|$)/i.test(target))) {
         let txt = await r.text();
+        if (url.searchParams.get('min_hd') === '1') {
+          txt = nativeHdMaster(txt);
+          if (txt === null) {
+            res.writeHead(406, { ...cors, 'cache-control':'no-store' });
+            return res.end('No Full HD variant in this playlist');
+          }
+        }
         const o = org ? `&o=${encodeURIComponent(org)}` : '';
         const media = /#EXTINF/.test(txt) && !/#EXT-X-BYTERANGE/.test(txt) && !headers.Range;
         const segs = [];

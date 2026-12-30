@@ -13,6 +13,13 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   const tail = Promise.withResolvers(), slow = Promise.withResolvers();
   let requests = 0, fastCount = 0, slowCount = 0;
   const upstream = createServer(async (req,res) => {
+    if (req.url === '/mixed.m3u8' || req.url === '/low.m3u8') {
+      res.writeHead(200, {'content-type':'application/vnd.apple.mpegurl'});
+      const base = '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360,BANDWIDTH=500000\nsd.m3u8\n';
+      const high = '#EXT-X-STREAM-INF:RESOLUTION=1920x800,BANDWIDTH=4000000\nwide.m3u8?token=a%2Bb\n' +
+        '#EXT-X-STREAM-INF:RESOLUTION=1920x1080,BANDWIDTH=6000000\nhd.m3u8\n';
+      return res.end(req.url === '/mixed.m3u8' ? base+high : base);
+    }
     if (req.url === '/test.m3u8') {
       res.writeHead(200, {'content-type':'application/vnd.apple.mpegurl'});
       return res.end('#EXTM3U\n#EXTINF:2.0,\npart.ts\n#EXT-X-ENDLIST\n');
@@ -65,6 +72,22 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   const early = await Promise.all(eight().map(()=>get(path)));
   assert.deepEqual([fastCount,slowCount],[1,1]);
   assert.ok(early.every(r => r.partial && r.wait_for_providers && r.streams.length === 1));
+  const nativePath = early[0].streams[0].hd_play_url;
+  assert.equal(nativePath,early[0].streams[0].play_url+'&min_hd=1');
+  const native = new URL(nativePath,api);
+  native.searchParams.set('url',video+'/mixed.m3u8');
+  const hd = await fetch(native);
+  assert.equal(hd.status,200);
+  const text = await hd.text();
+  assert.doesNotMatch(text,/640x360|sd\.m3u8/);
+  assert.match(text,/1920x800/);
+  assert.match(text,/1920x1080/);
+  const children = text.split('\n').filter(l=>l.startsWith('/api/proxy?')).map(l=>new URL(l,api).searchParams.get('url'));
+  assert.deepEqual(children,[video+'/wide.m3u8?token=a%2Bb',video+'/hd.m3u8']);
+  native.searchParams.set('url',video+'/low.m3u8');
+  assert.equal((await fetch(native)).status,406);
+  native.searchParams.delete('min_hd');
+  assert.match(await (await fetch(native)).text(),/640x360/);
   const manifests = await Promise.all(early.map(async r => (await fetch(api+r.streams[0].play_url)).text()));
   const segments = manifests.map(m => m.split('\n').find(line=>line.startsWith('/api/proxy?')));
   assert.ok(segments.every(path=>path && path.includes('&pl=')));
@@ -84,6 +107,7 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   assert.ok(complete.every(r => !r.partial && r.streams.length === 2));
   assert.deepEqual([fastCount,slowCount],[1,1]);
   const health = await get('/api/health');
+  assert.equal(health.playback.nativeHdPlaylists,true);
   assert.equal(health.parties.rooms,1);
   assert.equal(health.prefetch.joined,7);
   assert.ok(!JSON.stringify(health).includes(JSON.parse(response).code));

@@ -12,11 +12,11 @@ test('API base strips trailing slashes and rejects unsafe schemes and credential
   for(const value of ['data:abc','//evil.invalid/',null,'javascript:something','file:///tmp']) assert.equal(mediaUrl(value),'')
 })
 
-test('the resolver uses only play_url and merged caption URLs, including opaque paths',()=>{
+test('the resolver uses validated playback and merged caption URLs, including opaque paths',()=>{
   const source=resolution({streams:[
     {url:'https://invalid.invalid/missing'},
     {kind:'file',play_url:'javascript:bad'},
-    {kind:'hls',play_url:'/api/proxy?url=x',original:true,provider:'vidrock',height:720,server:'North'},
+    {kind:'hls',play_url:'/api/proxy?url=x',hd_play_url:'/api/proxy?url=x&min_hd=1',original:true,provider:'vidrock',width:1280,height:720,server:'North'},
     {kind:'dash',play_url:'/dash/123/index.mpd',quality:'480p',original:false,language:'Hindi'},
   ],captions:[
     {raw:'https://invalid.invalid/raw',language:'English'},
@@ -26,6 +26,9 @@ test('the resolver uses only play_url and merged caption URLs, including opaque 
   assert.equal(source.partial,true)
   assert.deepEqual(source.streams.map(s=>[s.kind,s.height,s.original]),[['hls',720,true],['dash',480,false]])
   assert.equal(source.streams[1].play_url,apiBase+'/dash/123/index.mpd')
+  assert.equal(source.streams[0].hd_play_url,apiBase+'/api/proxy?url=x&min_hd=1')
+  assert.equal(source.streams[0].width,1280)
+  assert.equal(resolution({streams:[{kind:'hls',play_url:'/main.m3u8',hd_play_url:'javascript:bad'}]}).streams[0].hd_play_url,undefined)
   assert.deepEqual(source.captions.map(captionLabel),['English · VidLink','English · VidRock'])
   assert(!JSON.stringify(source).includes('invalid.invalid'))
 })

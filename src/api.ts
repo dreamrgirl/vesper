@@ -149,11 +149,14 @@ export async function season(t: RemoteTitle, n: number, signal: AbortSignal) {
 export interface Stream {
   key: string
   play_url: string
+  hd_play_url?: string
   kind: 'hls' | 'dash' | 'file'
   language: string
   language_code: string
   original: boolean | null
   height?: number
+  width?: number
+  bandwidth?: number
   server: string
   providerName: string
 }
@@ -199,6 +202,8 @@ export function resolution(data: Json): Resolution {
     const server = string(s.server) || providerName || 'Server ' + (streams.length+1)
     streams.push({
       kind, play_url, key: string(s.key) || [providerName, server, s.language, kind,play_url].join('|'),
+      hd_play_url:kind === 'hls' ? mediaUrl(s.hd_play_url) || undefined : undefined,
+      width:positive(s.width), bandwidth:positive(s.bandwidth),
       server, providerName, height, language:string(s.language) || string(s.language_code) || 'Unknown language',
       language_code:string(s.language_code), original:typeof s.original === 'boolean' ? s.original : null,
     })

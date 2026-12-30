@@ -10,7 +10,9 @@ npm.cmd ci --prefix server --ignore-scripts
 npm.cmd test --prefix server
 ```
 
-The suite builds a synthetic moving video with quiet noise in `.dev/media`. It creates an HLS master, a DASH manifest, two resolutions, progressive MP4 and WebM files. A temporary HTTP service on a random loopback port responds with the API contract, generated media, byte ranges and subtitle samples. Catalogue artwork is stubbed for repeatable browser tests. No commercial films or external provider streams are used.
+The suite builds a synthetic moving video with quiet noise in `.dev/media`. It creates HLS and DASH with 1080p, 360p and 180p versions, a 1920 × 800 cinema crop, progressive MP4 and WebM files. A temporary HTTP service on a random loopback port responds with the API contract, generated media, byte ranges and subtitle samples. Catalogue artwork is stubbed for repeatable browser tests. No commercial films or external provider streams are used.
+
+[Quality tests](quality.spec.mjs) check the first media requests, misleading labels, stream changes, delayed HD results, widescreen display and explicit lower-quality playback. A simulated native-only browser checks the choice of HLS URL. [Relay tests](../server/server.test.mjs) check the filtered playlist over HTTP. These tests do not exercise the iOS system decoder.
 
 [Streaming tests](streaming.spec.mjs) check decoded video height, play position, pause state, speed, source selection, retries, failures, stale responses, server and subtitle preference across episodes, saved cards and settings. The other browser checks cover browsing, keyboard shortcuts, local files, accessibility, phone controls and subtitle placement. Use `npm.cmd run test:unit` to run domain tests alone. Set `$env:BROWSER='msedge'` for Edge.
 
@@ -33,3 +35,13 @@ The Windows test also pairs the real executable with a separate mobile-sized Chr
 The main suite checks eight separate viewers, full rooms, links, code entry, lobby transitions, disconnects, host reload, speed, episodes, local pause, captions, server switching, phone fullscreen, and a deliberately stalled stream. The server test runs the production HTTP and WebSocket entrypoint against synthetic providers. It holds a segment open until eight clients have each read the leading bytes and verifies that exactly one upstream request was made.
 
 Use `node tests/capture.mjs desktop mobile` for deterministic UI checks or omit the sizes to exercise all reference viewports. `node tests/performance.mjs` measures startup and time to playback on the fixture. Those times describe this machine and test service only.
+
+## Controlled network checks
+
+After building, run the following optional Chrome tests. They generate local HLS and DASH signals at 1080p and 360p. No live providers are involved. Set `$env:VESPER_ROUNDS='3'` to repeat each case three times.
+
+- `node tests/network.mjs --adaptive` selects Auto, reduces the connection from 8 to 1.6 Mbps at three seconds and restores it to 12 Mbps at eleven seconds. It checks the decoded picture drops to 360p and returns to 1080p on both engines.
+- `node tests/network.mjs --lighter` compares a single Full HD source with an additional lower-bitrate Full HD copy under a steady 3 Mbps limit. The elapsed time beyond actual video progress includes reconnection time.
+- `node tests/network.mjs` measures startup and buffering for the default 1080p minimum at 8 and 3 Mbps. Supply a previous standalone HTML build as an argument to compare versions.
+
+The scripts write JSON measurements into `.dev/`. Results depend on the encoder, device and network profile. Streaming services may offer different quality levels or take longer to deliver a segment.

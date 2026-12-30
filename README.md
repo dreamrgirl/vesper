@@ -42,6 +42,8 @@ The host can return to browse to choose another title. **End party** closes the 
 
 For a local Windows video service, set **API base URL** to its address and keep **Watch party server** on the same public service as your friends. The packaged clients already default to the shared room server. Do not expose a private PC service or put credentials in an invite.
 
+Voice and camera calls are [planned separately](docs/watch-party-calls.md). Joining a party does not request access to either device.
+
 ## Watch and switch
 
 The [Home screen](docs/screens/home.jpg), [Series page](docs/screens/series.jpg), [episode picker](docs/screens/details.jpg) and [mobile view](docs/screens/mobile-home.jpg) show metadata from the live API. The [server](docs/screens/desktop-audio.png), [quality](docs/screens/desktop-quality.png) and [subtitle](docs/screens/desktop-subtitles.png) controls are shown with a synthetic test stream.
@@ -49,7 +51,9 @@ The [Home screen](docs/screens/home.jpg), [Series page](docs/screens/series.jpg)
 - **Home**, **Movies**, **Series** and **Search** use the configured service. Browse pages support **Load more**. The film and series databases can use the same numeric TMDB id without sharing watch progress. Saved cards stay in My List and Continue Watching even when they leave the Home feed.
 - **Play** starts the first ranked source. **More Info** shows details and the episode picker. **Next episode** crosses seasons. Turn on autoplay in **Episodes** if you want it. Autoplay starts off.
 - **Audio & servers** lists languages, original or dubbed audio when known, server names and resolutions. A new episode tries to keep your selected language and server within the open series. A failed server can fall back to another with the same language first.
-- **Video quality** offers Auto, the active HLS or DASH representations and resolutions on other servers. A language label warns when a resolution requires an audio change. Switching keeps the current time, pause state, playback rate and captions. Source cuts and available resolutions can differ.
+- **Video quality** defaults to **1080p minimum** for each streamed movie or episode. Press **Q** to see the current video size. A 1920 × 800 cinema crop reads **1080p [Widescreen]** and plays at its original shape. Server labels such as **Up to 1080p** are estimates. The player checks the picture the device receives and tries other sources when one falls short.
+- **Auto** follows available bandwidth on adaptive streams. It steps down when playback is at risk and returns to 1080p or higher when the connection recovers. A quality change can take a few segments to appear. The quality menu shows the current resolution. A single file only has one resolution.
+- If no source qualifies, choose **Allow lower quality** to continue. **Auto** and lower fixed resolutions also let you opt out for the current video. A slower connection can buffer more at the 1080p minimum. Switching keeps the current time, pause state, playback rate and captions. Local files always open at their original resolution.
 - **Subtitles** lists tracks by language and provider. Choose one or load a local SRT or WebVTT file. The player keeps the selected language and provider for the next episode when available. Text is bold white with a dark edge. Use the size controls and shift timing in 0.25-second steps. Select the timing value to reset.
 - **Open file** or drag a movie or several episodes onto the app. Select files named like `Harbour.S01E02.Low.Tide.mp4` or `Harbour.1x03.webm` to group them. Select matching subtitles with each file, for example `Harbour.S01E02.Low.Tide.en.srt`. Subtitle files up to 10 MiB in UTF-8 or BOM-marked UTF-16 are supported.
 
