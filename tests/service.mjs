@@ -1,6 +1,8 @@
 // A real loopback HTTP service for deterministic streaming, CORS and Range checks.
 // Only the generated test signal is served. No API credentials or third-party media.
-import { createServer } from 'node:http'
+import { createServer, get } from 'node:http'
+import { randomBytes, createHash } from 'node:crypto'
+import { presence } from '../server/presence.mjs'
 import { readFileSync, existsSync } from 'node:fs'
 import { extname, resolve } from 'node:path'
 import { once } from 'node:events'
@@ -29,6 +31,8 @@ export const pause = ms => new Promise(resolve=>setTimeout(resolve,ms))
 
 export async function service(partyOptions) {
   const calls = []
+  const token = randomBytes(32).toString('hex')
+  const viewers = presence({local:true,verifier:createHash('sha256').update(token).digest('hex')})
   const config = {
     metadataDelay:0, original:'en',
     home:()=>({hero:series[0],rows:[{title:'Trending Now',items:movies},{title:'Series',items:series}]}),
@@ -43,6 +47,7 @@ export async function service(partyOptions) {
     const p = url.pathname, q = url.searchParams
     const number = calls.filter(c=>c.path===p).length + 1
     calls.push({path:p,query:Object.fromEntries(q),time:Date.now(),range:req.headers.range,raw:req.url})
+    if (p === '/api/presence' || p === '/api/owner/viewers') return viewers.handle(req,res,p)
     if (!config.noCorsMedia || !p.startsWith('/media/')) res.setHeader('Access-Control-Allow-Origin','*')
     res.setHeader('Access-Control-Allow-Headers','Range, Content-Type, Cache-Control')
     res.setHeader('Access-Control-Expose-Headers','Content-Range, Accept-Ranges, Content-Length')
@@ -110,7 +115,17 @@ export async function service(partyOptions) {
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   const base='http://127.0.0.1:'+server.address().port
-  return {base,calls,config,parties,close:async()=>{
+  const report = () => new Promise((resolve,reject) => {
+    get(base + '/api/owner/viewers',{headers:{authorization:'Bearer ' + token}},async res => {
+      try {
+        if (res.statusCode !== 200) throw Error('Viewer report HTTP ' + res.statusCode)
+        let data = ''
+        for await (const chunk of res.setEncoding('utf8')) data += chunk
+        resolve(JSON.parse(data))
+      } catch (error) { reject(error) }
+    }).on('error',reject)
+  })
+  return {base,calls,config,parties,report,close:async()=>{
     parties.close()
     const closed = once(server,'close')
     server.close()
@@ -118,11 +133,14 @@ export async function service(partyOptions) {
     await closed
   }}
 }
-export async function connect(page,server,partyServer=server) {
-  await page.addInitScript(([base,party])=>{
+export async function connect(page,server,partyServer=server,returning=true) {
+  await page.addInitScript(([base,party,returning])=>{
+    if (returning && location.protocol.startsWith('http') && !localStorage.getItem('vesper.viewer')) {
+      localStorage.setItem('vesper.viewer',JSON.stringify({name:'Test viewer',browser:crypto.randomUUID().replaceAll('-','')}))
+    }
     if (!localStorage.getItem('vesper.apiBase')) localStorage.setItem('vesper.apiBase',JSON.stringify(base))
     if (party && !localStorage.getItem('vesper.partyBase')) localStorage.setItem('vesper.partyBase',JSON.stringify(party))
-  },[server.base,partyServer?.base])
+  },[server.base,partyServer?.base,returning])
   await page.route('https://image.tmdb.org/**',route=>route.fulfill({
     contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#2f435b"/></svg>',
   }))

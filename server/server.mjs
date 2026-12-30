@@ -24,6 +24,7 @@ import { collectCaptions, mergeCaptions } from './captions.mjs';
 import { hlsQuality, inferHeight, isHd, nativeHdMaster } from './quality.mjs';
 import * as prefetch from './prefetch.mjs';
 import { attachParties } from './party.mjs';
+import { presence } from './presence.mjs';
 import * as vidcore from './providers/vidcore.mjs';
 import * as subs from './subs-fallback.mjs';
 import { slowProviders } from './providers/slow.mjs';
@@ -638,9 +639,19 @@ async function api(req, res, url) {
   return json(res, 404, { error: 'not found' });
 }
 
+const viewers = presence({
+  verifier: process.env.VIEWER_TOKEN_SHA256 ?? fs.readFileSync(path.join(HERE, 'owner.sha256'),'utf8').trim(),
+  origins: process.env.VIEWER_ORIGINS, local: !ON_RENDER,
+});
+const expireViewers = setInterval(viewers.sweep, 15_000);
+expireViewers.unref();
+
 // ---------- static ----------
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  // These routes have their own access rules. Never apply the public API's wildcard CORS.
+  if (url.pathname === '/api/presence' || url.pathname === '/api/owner/viewers')
+    return viewers.handle(req,res,url.pathname);
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
   if (url.pathname.startsWith('/dash/')) return serveDash(req, res, url);
   if (url.pathname.startsWith('/api/')) {
@@ -670,6 +681,7 @@ export const server = http.createServer(async (req, res) => {
   }
 });
 
+server.once('close', () => clearInterval(expireViewers));
 const parties = attachParties(server);
 server.listen(PORT, () => console.log(`Vesper server on http://localhost:${server.address().port}`));
 setInterval(() => subs.sweep(), 10 * 60_000).unref?.();

@@ -67,6 +67,12 @@ The server menu shows `language`, `original`, `server`, `providerName` and `heig
 
 The [caption parser](src/captions.ts) consumes a fetched `caption.url` or local file as SRT or WebVTT. Language and source identify tracks, including multiple providers for the same language. A delayed download cannot replace a newer selection. A failed download keeps the last valid cues. The renderer displays plain text and ignores embedded markup.
 
+## Live website viewers
+
+The hosted site sends a small text POST to `/api/presence` at entry, on activity changes and every 30 seconds while active. The request carries the nickname, random browser and tab IDs, a sequence number, status and current catalogue title when applicable. It omits media URLs, local filenames, playback positions and search queries. The server accepts writes only from configured site origins and returns no list or count. Names are unverified labels and cannot authorize access.
+
+The separate [Windows owner reader](owner/README.md) uses an authenticated, non-cacheable report. It is independent of watch parties and cannot be opened from the website. One server process keeps a bounded table in memory. Leaving drops the name and title. Missing heartbeats expire after 90 seconds. Restarting the service clears the table, and active pages report again automatically.
+
 ## Which device makes each request?
 
 The website and the Windows WebView both use the configured API. Hosting the static page on GitHub Pages does not require hosting that API on Render. The Windows executable embeds the client and still needs a separate service for the catalogue and stream lookup.

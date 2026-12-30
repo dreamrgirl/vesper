@@ -1,0 +1,119 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Vesper Viewers" Width="830" Height="508" MinWidth="630" MinHeight="390"
+        WindowStartupLocation="CenterScreen" Background="#101011" Foreground="#F6F6F6"
+        FontFamily="Segoe UI" FontSize="14" TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+  <Window.Resources>
+    <Style x:Key="muted" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#B5B5BF"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style x:Key="value" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="34"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+      <Setter Property="Text" Value="–"/>
+    </Style>
+    <Style x:Key="col" BasedOn="{StaticResource muted}" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style x:Key="text" TargetType="TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="Margin" Value="0,0,12,0"/>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="28,22,28,17">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel LastChildFill="False">
+      <TextBlock Text="Live viewers" FontSize="25" FontWeight="SemiBold"/>
+      <Button DockPanel.Dock="Right" Name="Refresh" Content="Refresh" Padding="16,7" Background="#29292D"
+              BorderThickness="0" Foreground="White" Cursor="Hand">
+        <Button.Template>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="box" Background="{TemplateBinding Background}" CornerRadius="6"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="box" Property="Background" Value="#393940"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="box" Property="Background" Value="#494952"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="box" Property="Opacity" Value="0.55"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Button.Template>
+      </Button>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,16,0">
+        <Ellipse Name="Light" Fill="#B5B5BF" Width="7" Height="7" Margin="0,1,8,0"/>
+        <TextBlock Name="Updated" Style="{StaticResource muted}" Text="Connecting…"/>
+      </StackPanel>
+    </DockPanel>
+    <UniformGrid Columns="4" Grid.Row="1" Margin="0,20,0,24">
+      <StackPanel><TextBlock Style="{StaticResource value}" Name="Watching"/>
+        <TextBlock Text="Watching now" Style="{StaticResource muted}"/></StackPanel>
+      <StackPanel><TextBlock Style="{StaticResource value}" Name="Online"/>
+        <TextBlock Text="Online" Style="{StaticResource muted}"/></StackPanel>
+      <StackPanel><TextBlock Style="{StaticResource value}" Name="Paused"/>
+        <TextBlock Text="Paused" Style="{StaticResource muted}"/></StackPanel>
+      <StackPanel><TextBlock Style="{StaticResource value}" Name="Browsing"/>
+        <TextBlock Text="Browsing" Style="{StaticResource muted}"/></StackPanel>
+    </UniformGrid>
+    <Border Grid.Row="2" Background="#202023" CornerRadius="5" Padding="14,9">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="1.12*"/><ColumnDefinition Width="110"/>
+          <ColumnDefinition Width="1.7*"/><ColumnDefinition Width="82"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="Viewer" Style="{StaticResource col}"/>
+        <TextBlock Grid.Column="1" Text="Status" Style="{StaticResource col}"/>
+        <TextBlock Grid.Column="2" Text="Current title" Style="{StaticResource col}"/>
+        <TextBlock Grid.Column="3" Text="Last update" Style="{StaticResource col}" HorizontalAlignment="Right"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="3">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Name="Scroll">
+        <ItemsControl Name="Viewers">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Padding="14,14" BorderBrush="#28282B" BorderThickness="0,0,0,1">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.12*"/><ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="1.7*"/><ColumnDefinition Width="82"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Label}" ToolTip="{Binding Label}" Style="{StaticResource text}" FontWeight="SemiBold"/>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Ellipse Fill="{Binding Dot}" Width="7" Height="7" Margin="0,1,8,0"/>
+                    <TextBlock Text="{Binding Status}" Style="{StaticResource text}"/>
+                  </StackPanel>
+                  <TextBlock Grid.Column="2" Text="{Binding Media}" ToolTip="{Binding Media}" Style="{StaticResource text}"/>
+                  <TextBlock Grid.Column="3" HorizontalAlignment="Right" Text="{Binding Age}" Style="{StaticResource muted}"/>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <TextBlock Name="Message" Text="Checking the site…" TextWrapping="Wrap" TextAlignment="Center"
+         HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="400" Foreground="#C8C8CC"/>
+    </Grid>
+    <Border Grid.Row="4" BorderBrush="#303033" BorderThickness="0,1,0,0" Padding="0,14,0,0">
+      <TextBlock Style="{StaticResource muted}" TextWrapping="Wrap"
+                 Text="Each browser counts once, even with multiple tabs. Names are chosen by viewers."/>
+    </Border>
+  </Grid>
+</Window>

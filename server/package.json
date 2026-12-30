@@ -6,7 +6,7 @@
   "description": "Streaming, subtitles and watch parties for Vesper",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test server.test.mjs",
+    "test": "node --test *.test.mjs",
     "postinstall": "PLAYWRIGHT_BROWSERS_PATH=0 playwright-core install chromium || true"
   },
   "engines": {

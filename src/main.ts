@@ -16,6 +16,7 @@ import { rail, hero, tile, detail, listButton, episodeRows } from './views.ts'
 import { esc, required } from './utils.ts'
 import { importFiles, isSubtitle, thumbnail, videoTypes } from './local.ts'
 import { entrance } from './entrance.ts'
+import { siteViewer } from './viewer.ts'
 import { Player } from './player.ts'
 
 const header = required('#header')
@@ -40,6 +41,7 @@ type Page = keyof typeof names
 let page: Page = 'home'
 let active: Title | undefined
 let player: Player | undefined
+const viewer = siteViewer(() => player?.activity)
 let noticeTimer = 0
 let hasEntered = false
 let dragged = 0
@@ -276,6 +278,7 @@ function dismiss() {
   const action = opener?.dataset?.action
   player?.destroy()
   player = undefined
+  viewer?.changed()
   if (wasPlaying) {
     if (party.host) party.clearTitle()
     else if (party.guest && party.clock.media) party.leave()
@@ -300,6 +303,7 @@ function start(t: Title, ep?: Episode, restart = false, followRoom = false) {
   details.innerHTML = ''
   if (!player) player = new Player(screen,closeOverlay,kind => kind === 'stream' ? showStream() : files.click(),party,room)
   player.open(t,ep ?? resumeEpisode(t),restart,followRoom)
+  viewer?.changed()
 }
 
 party.onchange = event => {
@@ -474,6 +478,7 @@ const invite = location.hash.startsWith('#party=') ? location.hash.slice(7) : un
 if (invite !== undefined || party.canResume) required('#enter span').textContent = invite !== undefined ? 'Join watch party' : 'Rejoin party'
 const enter = entrance(() => {
   hasEntered = true
+  viewer?.start()
   if (recoveredHome) notify('Reconnected to the default Vesper server.')
   if (invite !== undefined || party.canResume) {
     room.show()
@@ -484,7 +489,7 @@ const enter = entrance(() => {
     return
   }
   if (document.activeElement === document.body) browse.querySelector<HTMLButtonElement>('.primary')?.focus({preventScroll:true})
-})
+},viewer?.confirm)
 document.addEventListener('keydown', event => {
   if (!hasEntered || event.defaultPrevented || connection.open || room.dialog.open || stream.open) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
@@ -577,7 +582,7 @@ window.addEventListener('drop', e => {
   e.preventDefault()
   dragged = 0
   dropzone.hidden = true
-  if (!hasEntered) enter()
+  if (!hasEntered && !enter()) return
   loadLocal(Array.from(e.dataTransfer?.files ?? []))
 })
 

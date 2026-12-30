@@ -143,6 +143,13 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   assert.deepEqual([fastCount,slowCount],[1,1]);
   const health = await get('/api/health');
   assert.equal(health.playback.nativeHdPlaylists,true);
+  assert.equal(Object.hasOwn(health,'viewers'),false);
+  for (const method of ['OPTIONS','GET']) {
+    const res = await fetch(api+'/api/owner/viewers',{method,headers:{origin:'https://dreamrgirl.github.io'}});
+    assert.equal(res.status,404);
+    assert.equal(res.headers.get('access-control-allow-origin'),null);
+    assert.equal(await res.text(),'');
+  }
   assert.equal(health.parties.rooms,1);
   assert.equal(health.prefetch.joined,7);
   assert.ok(!JSON.stringify(health).includes(JSON.parse(response).code));

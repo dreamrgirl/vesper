@@ -129,3 +129,62 @@ body:not(.starting) #app { animation: reveal .35s ease-out }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
   #enter:hover, #enter:active { transform: none }
 }
+#viewer-prompt, #viewer-change, #viewer-note {
+  position:absolute;
+  width:min(342px,calc(100vw - 42px));
+  text-align:center;
+  transition:opacity .12s ease;
+}
+#viewer-prompt { bottom:calc(50% + clamp(76px,11vh,124px)) }
+#viewer-prompt label {
+  display:block;
+  font-size:clamp(27px,2.45vw,40px);
+  line-height:1.16;
+  letter-spacing:-.035em;
+  font-weight:720;
+  margin-bottom:19px;
+}
+#viewer-name {
+  display:block;
+  width:100%;
+  height:52px;
+  padding:0 16px;
+  border-radius:8px;
+  background:#141416;
+  border:1px solid #64646a;
+  font-size:17px;
+  text-align:center;
+  color:var(--ink);
+}
+#viewer-name::placeholder { color:#aeabb0 }
+#viewer-name:focus { outline:2px solid var(--ink); outline-offset:-1px }
+#viewer-name[aria-invalid] { border-color:#ff9ba6; outline-color:#ff9ba6 }
+#viewer-error { position:absolute; top:calc(100% + 7px); width:100%; font-size:14px; color:#ffb4b9 }
+#viewer-note, #viewer-change {
+  top:calc(50% + clamp(68px,10vh,110px));
+  font-size:14px;
+  line-height:1.45;
+  text-wrap:balance;
+  color:#cbc4c6;
+}
+#viewer-change { min-height:44px; gap:12px; width:auto; max-width:calc(100vw - 40px) }
+#viewer-change span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#viewer-change strong { color:white; white-space:nowrap; font-weight:640; text-decoration:underline; text-underline-offset:3px }
+.leaving :is(#viewer-prompt, #viewer-change, #viewer-note) { opacity:0; pointer-events:none }
+@media (max-height:530px) {
+  #entrance.naming { padding-top:48px }
+  #viewer-prompt { bottom:calc(50% + 42px) }
+  #viewer-prompt label { margin-bottom:10px; font-size:24px }
+  #viewer-name { height:44px }
+  #viewer-note { top:calc(50% + 86px); width:min(510px,calc(100vw - 32px)); font-size:13px }
+}
+@media (max-height:405px) {
+  #entrance.naming .entry-brand { visibility:hidden }
+  #viewer-prompt { bottom:calc(50% + 32px) }
+  #entrance.naming #enter { height:54px; font-size:17px }
+  #viewer-note { top:calc(50% + 74px) }
+}
+@media (max-height:270px) {
+  #entrance.naming { padding:16px; display:flex; flex-direction:column; gap:24px; overflow-y:auto }
+  #viewer-prompt, #viewer-note { position:relative; inset:auto; flex:none }
+}

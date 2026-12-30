@@ -14,7 +14,14 @@
       <div class="entry-brand" aria-label="Vesper"></div>
       <div class="aura"></div>
       <canvas aria-hidden="true" id="light"></canvas>
+      <div id="viewer-prompt" hidden>
+        <label for="viewer-name">Who’s watching?</label>
+        <input id="viewer-name" type="text" maxlength="32" autocomplete="nickname" enterkeyhint="go" spellcheck="false" aria-describedby="viewer-error viewer-note" placeholder="Your name or nickname" required>
+        <p id="viewer-error" role="alert" hidden>Enter a name to continue.</p>
+      </div>
       <button id="enter" type="button"><span>Ready to watch</span></button>
+      <p id="viewer-note" hidden>Only the site owner can see your name, activity and current title while you’re here.</p>
+      <button id="viewer-change" type="button" hidden><span></span> <strong>Change name</strong></button>
     </div>
     <div id="app" inert>
       <header id="header">

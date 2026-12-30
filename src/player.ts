@@ -13,6 +13,7 @@ import type { Party, PartyEvent, PartyMedia } from './party.ts'
 import type { partyControls } from './party-ui.ts'
 import { positionKey, getPosition, setPosition } from './history.ts'
 import { subtitleFiles } from './local.ts'
+import type { Activity } from './viewer.ts'
 import { clamp, clock, read, required, save, spoken } from './utils.ts'
 
 const menus = new Set(['audio','quality','captions','speed','episodes','keys'])
@@ -300,6 +301,16 @@ export class Player {
     } finally {
       if (!signal.aborted) this.loadingSeasons.delete(n)
     }
+  }
+
+  get activity(): Activity | undefined {
+    const video = this.video
+    if (!video || video.ended || video.error || this.finished || this.host.classList.contains('unavailable')) return
+    const title = this.title.local ? 'Private video' :
+      this.title.title + (this.ep ? ' · ' + epCode(this.ep) : '')
+    const state = this.streaming?.state === 'loading' || !video.readyState ||
+      !video.paused && video.readyState < 3 ? 'loading' : video.paused ? 'paused' : 'playing'
+    return {state,title}
   }
 
   private get media(): PartyMedia | null {

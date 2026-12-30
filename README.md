@@ -28,6 +28,12 @@ If an older Windows installation reports `localhost:8787`, reopen the updated ap
 
 **Connection settings** is also at the bottom of each catalogue page. Enter a trusted HTTP or HTTPS base URL without the `/api` suffix. A path prefix is supported. Save to reload. Clear the field to restore the build default. Browser and desktop settings are separate. For a hosted build, set `VITE_API_BASE_URL` before building. The runtime setting takes precedence.
 
+### Your name on the hosted site
+
+Enter a name or nickname once per browser. Use **Change name** on the opening screen to edit it. The Windows player and the downloaded HTML file skip this step.
+
+While you use the site, the owner can see your chosen name, activity and current catalogue title in a separate Windows tool. Local files and pasted links appear as **Private video**. The live list has no viewing history. Watch progress and My List stay in this browser. Sharing a nickname does not share access to either.
+
 ## Open a stream in the browser
 
 Choose **Open stream** in the header, or tap the chain icon on a phone. Paste an authorized direct HTTPS link ending in `.m3u8`, `.mpd` or `.mp4`, then choose **Play**. Signed query parameters are supported. You can also paste the link into Search to open the same form.

@@ -1,7 +1,7 @@
 import { logo, icon } from './icons.ts'
 import { required } from './utils.ts'
 
-export function entrance(onEnter: () => void) {
+export function entrance(onEnter: () => void, confirm?: () => boolean) {
   const gate = required('#entrance')
   const button = required<HTMLButtonElement>('#enter')
   const light = required<HTMLCanvasElement>('#light')
@@ -48,13 +48,14 @@ export function entrance(onEnter: () => void) {
     frame = requestAnimationFrame(step)
   }
   function key(e: KeyboardEvent) {
-    if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+    if (e.isComposing || e.defaultPrevented || (e.target as Element)?.closest?.('#viewer-change')) return
+    if ((e.key === 'Enter' || e.key === ' ' && !(e.target instanceof HTMLInputElement)) && !e.repeat) {
       e.preventDefault()
       enter()
     }
   }
   function enter() {
-    if (playing) return
+    if (playing || confirm && !confirm()) return false
     playing = true
     cancelAnimationFrame(frame)
     window.removeEventListener('resize', resize)
@@ -72,6 +73,7 @@ export function entrance(onEnter: () => void) {
     }
     if (reduced.matches) reveal()
     else window.setTimeout(reveal, 510)
+    return true
   }
   window.addEventListener('resize', resize)
   reduced.addEventListener('change', motion)
