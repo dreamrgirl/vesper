@@ -36,6 +36,8 @@ The optional live flag verifies the default API and TMDB first. The native smoke
 
 The Windows test also pairs the real executable with a separate mobile-sized Chrome client in both hosting directions. By default two local servers supply independent video sources and one room server. Set `VESPER_LIVE_PARTY=1` only when verifying a published build. This opens the deployed site, creates temporary rooms on its configured service, and still uses the generated loopback media. It does not send invitations.
 
+[Provider tests](providers.spec.mjs) cover late source discovery, original-language upgrades, manual choices and failures. Windows runs the same delayed source scenario. The server tests simulate eight viewers sharing a single provider lookup.
+
 The main suite checks eight separate viewers, full rooms, links, code entry, lobby transitions, disconnects, host reload, speed, episodes, local pause, captions, server switching, phone fullscreen, and a deliberately stalled stream. The server test runs the production HTTP and WebSocket entrypoint against synthetic providers. It holds a segment open until eight clients have each read the leading bytes and verifies that exactly one upstream request was made.
 
 Use `node tests/capture.mjs desktop mobile` for deterministic UI checks or omit the sizes to exercise all reference viewports. `node tests/performance.mjs` measures startup and time to playback on the fixture. Those times describe this machine and test service only.
@@ -45,7 +47,7 @@ Use `node tests/capture.mjs desktop mobile` for deterministic UI checks or omit 
 After building, run the following optional Chrome tests. They generate local HLS and DASH signals at 1080p and 360p. No live providers are involved. Set `$env:VESPER_ROUNDS='3'` to repeat each case three times.
 
 - `node tests/network.mjs --adaptive` selects Auto, reduces the connection from 8 to 1.6 Mbps at three seconds and restores it to 12 Mbps at eleven seconds. It checks the decoded picture drops to 360p and returns to 1080p on both engines.
-- `node tests/network.mjs --lighter` compares a single Full HD source with an additional lower-bitrate Full HD copy under a steady 3 Mbps limit. The elapsed time beyond actual video progress includes reconnection time.
+- `node tests/network.mjs --lighter` compares a single Full HD source with an additional lower-bitrate Full HD copy under a steady 3 Mbps limit. The second copy appears after 2.4 seconds. The elapsed time beyond actual video progress includes reconnection time.
 - `node tests/network.mjs` measures startup and buffering for the best available original at 8 and 3 Mbps. Supply a previous standalone HTML build as an argument to compare versions.
 
 The scripts write JSON measurements into `.dev/`. Results depend on the encoder, device and network profile. Streaming services may offer different quality levels or take longer to deliver a segment.

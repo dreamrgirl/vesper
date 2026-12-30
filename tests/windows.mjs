@@ -2,6 +2,7 @@ import { service, connect } from './service.mjs'
 import { verifyCatalogue } from './live.mjs'
 import { verifyUpgrade } from './connection.mjs'
 import { checkAudio } from './audio-check.mjs'
+import { checkProviders } from './provider-check.mjs'
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -155,6 +156,8 @@ try {
     await checkAudio(page,server,kind,'https://vesper.localhost/')
     console.log('Windows '+kind+' original first and manual dub confirmed by audio segment paths')
   }
+  await checkProviders(page,server,'https://vesper.localhost/')
+  console.log('Windows late providers, original upgrade, captions and pause state passed')
   expect(errors).toEqual([])
   console.log('Windows host passed. Media, seek, seasons, fullscreen, local selection and subtitles OK.')
 } finally { await browser.close(); await server.close(); await shared.close() }

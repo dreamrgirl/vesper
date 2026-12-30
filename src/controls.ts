@@ -127,7 +127,9 @@ export function captionMenu({local,tracks,selected,on,size,delay,downloading,loa
 export function audioMenu(session: StreamingSession) {
   const buttons = orderedSources(session.streams).map(({s,i}) => {
     const selected = session.index === i && session.state !== 'failed'
-    const source = [s.providerName, s.server !== s.providerName ? s.server : '', s.height ? 'Up to ' + resolutionLabel({width:s.width || 0,height:s.height}) : ''].filter(Boolean)
+    const source = [s.providerName, s.server !== s.providerName && s.server !== 'main' ? s.server : '',
+      s.height ? 'Up to ' + resolutionLabel({width:s.width || 0,height:s.height}) : '',
+      s.bandwidth ? (s.bandwidth/1_000_000).toFixed(1) + ' Mbps' : ''].filter(Boolean)
     const label = s.language + (s.original === true ? ' · Original' : s.original === false ? ' · Dub' :
       s.language === 'Unknown language' ? '' : ' · Unverified')
     return `<button data-do="source-${i}" aria-pressed="${selected}">
@@ -136,7 +138,13 @@ export function audioMenu(session: StreamingSession) {
   }).join('')
   const note = session.audioUnavailable
     ? '<p class="option-status">' + esc(session.originalName || 'Original audio') + ' could not be confirmed. Choose a track to play.</p>' : ''
-  return '<h3>Audio &amp; servers</h3><div class="choice">' + note + (buttons || '<p class="option-status">Looking for servers…</p>') + '</div>'
+  const summary = (title: string,names?: string[]) => names?.length
+    ? '<p class="option-status providers">' + title + '<small>' + esc(names.join(' · ')) + '</small></p>' : ''
+  const progress = summary('Checking providers…',session.status?.pending) +
+    summary('No source found',session.status?.unavailable)
+  const empty = session.state === 'failed' ? 'No servers available' : 'Looking for servers…'
+  return '<h3>Audio &amp; servers</h3><div class="choice">' + note + buttons +
+    (progress ? '<div role="status">' + progress + '</div>' : buttons ? '' : '<p class="option-status">' + empty + '</p>') + '</div>'
 }
 
 export function qualityMenu(session: StreamingSession) {

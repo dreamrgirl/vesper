@@ -93,15 +93,16 @@ What made the difference:
 
 The resolver compares the title’s original language with provider and manifest tags. A 720p original ranks ahead of an HD dub. Unknown languages remain unverified. The player only changes languages in response to the viewer. The optional HD minimum also accepts cinema crops at least 1920 pixels wide and 720 lines tall. The player checks decoded dimensions during playback.
 
-## Providers (3)
+## Providers
 | provider | what it gives | how |
 |---|---|---|
 | **vidrock** | HLS, per-language mirrors, 1080p on ~60% of titles | JSON API, URLs AES-GCM encrypted in their bundle |
 | **vidlink** | DASH 480p + mp4 fallback, most complete caption set | Go-wasm id encoder, cookie on the manifest |
 | **vidcore** | 2160p / 1080p — fills the titles vidrock caps at 720/800p | Cloudflare-gated API, so the manifest URL is minted by the local Chrome (playwright-core). Runs **only** when no fast provider has 1080p, in the background, so it never slows a resolve. URL is signed for ~4 min; cached 2.5 min. |
 
-Disable the filler with `VIDCORE=0`. It needs Chrome or Edge installed; without them
-`/api/health` reports `gapFiller.available: false` and nothing else changes.
+Disable the filler with `VIDCORE=0`. With no suitable browser, `/api/health` reports `gapFiller.available: false`.
+
+VidFast, Videasy, VixSrc, VidSpark and RiveStream run in a separate background queue. Use `SLOW_PROVIDERS=0` to disable these checks. Viewers of the same title, episode and original language share results. The queue runs one lookup at a time and only starts the next one while a viewer is listening. See the [incremental resolve contract](../API.md).
 
 ## Temporary subtitles
 
@@ -112,10 +113,7 @@ They are served from `/api/sub/file/<name>` with `temporary: true`; the player c
 Kill switch: `SUBS_ONLINE=0`. `/api/health` → `temporarySubtitles: {files, mb}`.
 
 ## Known state
-- Two live providers from this network: **vidrock** (HLS, 4–5 servers, per-language audio,
-  VTT subtitles) and **vidlink** (DASH 480p HEVC + mp4 fallback). Everything else probed
-  (embed.su, vidbinge, vidfast, vidsrc.*, 111movies, moviesapi, vidcore) was parked,
-  Cloudflare-blocked or obfuscated.
+- `/api/providers` lists configured sources. A provider may return no usable media for a given title or network.
 - Some VidLink streams omit a top-level language. A DASH audio tag such as `kor` still identifies Korean. Unlabelled files remain available for manual selection.
 
 ## Next

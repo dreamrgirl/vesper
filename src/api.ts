@@ -200,8 +200,19 @@ export interface Caption {
   temporary?: boolean
   name?: string
 }
-export interface Resolution {streams: Stream[], captions: Caption[], partial: boolean, original: string}
-const providers: Record<string,string> = {vidlink:'VidLink',vidrock:'VidRock',vidcore:'VidCore',opensubtitles:'OpenSubtitles'}
+export interface SourceStatus {checked:number, pending:string[], unavailable:string[]}
+export interface Resolution {
+  streams: Stream[]
+  captions: Caption[]
+  partial: boolean
+  original: string
+  status?: SourceStatus
+  update?: boolean
+}
+const providers: Record<string,string> = {
+  vidlink:'VidLink',vidrock:'VidRock',vidcore:'VidCore',opensubtitles:'OpenSubtitles',
+  vidfast:'VidFast',videasy:'Videasy',vixsrc:'VixSrc',vidspark:'VidSpark',rivestream:'RiveStream',
+}
 function provider(name: string) {
   const key = name.toLowerCase()
   return Object.hasOwn(providers,key) ? providers[key] : name
@@ -242,7 +253,12 @@ export function resolution(data: Json, titleLanguage?: string): Resolution {
       original:code && original ? code === original : typeof s.original === 'boolean' && (code || s.original) ? s.original : null,
     })
   }
-  return { streams, captions: tracks(data.captions), partial:data.partial === true, original }
+  const state = object(data.source_status)
+  const names = (values: unknown) => array(values).slice(0,20).map(value => provider(string(value))).filter(Boolean)
+  const status = Array.isArray(state.pending) ? {
+    checked:positive(state.checked) ?? 0, pending:names(state.pending), unavailable:names(state.unavailable),
+  } : undefined
+  return { streams, captions: tracks(data.captions), partial:data.partial === true, original, status }
 }
 
 function mediaQuery(t: RemoteTitle, episode?: Episode) {
@@ -317,7 +333,17 @@ async function checkAudio(result: Resolution, signal: AbortSignal) {
   return result
 }
 
-// Deliver the first usable source immediately, then expand the menus at most once.
+function waitForUpdate(signal: AbortSignal, delay: number) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve,reject) => {
+    const timer = setTimeout(() => { signal.removeEventListener('abort',stop); resolve() },delay)
+    function stop() { clearTimeout(timer); reject(signal.reason) }
+    signal.addEventListener('abort',stop,{once:true})
+  })
+}
+
+// Keep the original partial retry contract. Only servers advertising
+// background providers get a cancellable follow-up for each new result.
 // Closing the player cancels the timer as well as any outstanding HTTP request.
 export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, signal: AbortSignal, metadata?: Promise<void>) {
   const params = mediaQuery(t,ep)
@@ -329,17 +355,42 @@ export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, s
     await metadata
     signal.throwIfAborted()
   }
-  const first = resolution(data,t.original_language)
-  yield first.partial ? first : await checkAudio(first,signal)
-  if (!first.partial) return
-  signal.throwIfAborted()
-  await new Promise<void>((resolve,reject) => {
-    const timer = setTimeout(() => { signal.removeEventListener('abort',stop); resolve() },1500)
-    function stop() { clearTimeout(timer); reject(signal.reason) }
-    signal.addEventListener('abort',stop,{once:true})
-  })
-  // Older backends expect an identical retry. The shared resolver can keep
-  // this one follow-up open until the outstanding providers have finished.
-  const followup = data.wait_for_providers === true ? {...params,complete:1} : params
-  yield await checkAudio(resolution(await json('resolve',followup,signal),t.original_language),signal)
+  let result = resolution(data,t.original_language)
+  if (result.partial) {
+    yield result
+    await waitForUpdate(signal,1500)
+    const followup = data.wait_for_providers === true ? {...params,complete:1} : params
+    result = resolution(await json('resolve',followup,signal),t.original_language)
+    result.partial = false
+  }
+  yield await checkAudio(result,signal)
+  let status = result.status
+  let retries = 0
+  const until = Date.now() + 8 * 60_000
+  while (status?.pending.length && Date.now() < until) {
+    signal.throwIfAborted()
+    const started = Date.now()
+    let data: Json
+    try {
+      data = await json('resolve',{...params,after:status.checked},signal)
+      retries = 0
+    } catch {
+      if (signal.aborted || ++retries > 1) break
+      await waitForUpdate(signal,1800)
+      continue
+    }
+    const next = resolution(data,t.original_language || result.original)
+    if (!next.status || next.status.checked < status.checked) break
+    if (next.status.checked === status.checked && next.status.pending.length) {
+      // A long-poll heartbeat carries no new media. Avoid tight loops if
+      // an older proxy happens to cache the initial reply.
+      if (Date.now() - started < 1200) await waitForUpdate(signal,3000)
+      continue
+    }
+    status = next.status
+    next.update = true
+    yield await checkAudio(next,signal)
+  }
+  if (status?.pending.length && !signal.aborted)
+    yield {streams:[], captions:[], partial:false, original:result.original, update:true}
 }

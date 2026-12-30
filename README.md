@@ -8,10 +8,7 @@ npm ci && npm run build:web        # site  -> dist/
 cd server && npm ci && npm start   # api   -> http://localhost:8787 (serves dist/ too)
 ```
 
-`server/` needs outbound network. `playwright-core` + a local Chrome/Edge are optional:
-they only add the VidCore 1080p/4K filler for titles the other providers cap below 1920px
-(without a browser `/api/health` reports `gapFiller.available: false` and everything else
-works).
+The API needs outbound network access. VidRock and VidLink run first. With a supported browser on the server, VidFast, Videasy, VixSrc, VidSpark and RiveStream can add sources while you watch. The optional VidCore check can also fill HD gaps. The **Audio & servers** menu reports progress and lists playable results. Availability depends on the title and the server’s network.
 
 Hosting: `.github/workflows/pages.yml` publishes `dist/` to GitHub Pages; set the repo
 variable `API_BASE_URL` to the public API origin before the build. `render.yaml` deploys

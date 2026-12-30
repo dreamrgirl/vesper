@@ -15,7 +15,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { providers } from './providers/index.mjs';
-import { getSession, dashQuality } from './dash.mjs';
+import { createSession, getSession, dashQuality } from './dash.mjs';
 import { audioStreams, describeAudio, orderStreams } from './audio.mjs';
 import { languageCode, languageName as langName } from './languages.mjs';
 import { cached, get, set, stats as cacheStats, withTimeout } from './cache.mjs';
@@ -27,6 +27,7 @@ import { attachParties } from './party.mjs';
 import * as vidcore from './providers/vidcore.mjs';
 import * as subs from './subs-fallback.mjs';
 import { slowProviders } from './providers/slow.mjs';
+import { sourceUpdates } from './source-updates.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -166,12 +167,11 @@ function resolveKey({ type, tmdbId, season, episode, orig }) {
   return `resolve:${type}:${tmdbId}:${season}:${episode}:${orig || ''}`;
 }
 
-
-
 async function measureQuality(streams) {
   await Promise.all(streams.map(async (s) => {
     if (s.kind !== 'hls' && s.kind !== 'dash') return;
     const headers = { 'User-Agent': UA, ...(s.origin ? { Referer: s.origin + '/', Origin: s.origin } : {}) };
+    if (s.kind === 'dash' && /^https?:\/\//i.test(s.url)) s.url = createSession(s.url, headers).url;
     const q = await cached('q:' + (s.origin || '') + ':' + s.url, TTL.quality, () =>
       s.kind === 'dash' ? dashQuality(s.url, UA, 1200) : hlsQuality(s.url, headers, 1200));
     if (q?.audio_tracks) s.audio_checked = true;
@@ -279,39 +279,22 @@ async function fillSubs(ctx, key) {
   }
 }
 
-const slowFilling = new Set();
+const background = process.env.SLOW_PROVIDERS === '0' ? [] : slowProviders;
+const updates = sourceUpdates({
+  providers: background,
+  read: get,
+  write: (key, result) => set(key, result, result.streams.length || result.source_status.pending.length ? TTL.resolve : 30000),
+  prepare: async (streams, ctx) => {
+    await measureQuality(streams);
+    return streams.flatMap(s => audioStreams(s, ctx.orig));
+  },
+  merge: (current, added, ctx) => prepareStreams([...current, ...added], ctx),
+});
 
-/** Background: browser-minted providers (VidFast, Videasy, VixSrc, VidSpark, RiveStream).
- *  They take 10-80 s, so they only ever add to the cached answer after the fast one is sent. */
-async function fillSlow(ctx, key) {
-  if (slowFilling.has(key) || process.env.SLOW_PROVIDERS === '0') return;
-  slowFilling.add(key);
-  try {
-    for (const p of slowProviders) {
-      const r = await withTimeout(p.resolve(ctx), 70000, null).catch(() => null);
-      if (!r?.streams?.length) continue;
-      const base = get(key);
-      if (!base) continue;
-      const fresh = r.streams.filter((s) => !base.streams.some((x) => x.url === s.url));
-      if (!fresh.length) continue;
-      await measureQuality(fresh);
-      const latest = get(key);
-      if (!latest) return;
-      const added = fresh.flatMap(s => audioStreams(s, ctx.orig));
-      const streams = prepareStreams([...latest.streams, ...added], ctx);
-      set(key, { ...latest, streams }, 300_000);
-      if (process.env.DEBUG) console.log('[slow]', key, p.id, '->', fresh[0].width + 'x' + fresh[0].height);
-    }
-  } catch { /* ignore */ } finally { slowFilling.delete(key); }
-}
-
-// Optional HD and subtitles are background work. A higher-quality source must
-// never delay the first playable response or restart an existing stream.
 async function finishResolve(ctx, key, full) {
   if (!full.streams.length) return full;
   set(key, full, TTL.resolve);
   if (!full.captions.length) void fillSubs(ctx, key).catch(() => {});
-  void fillSlow(ctx, key).catch(() => {});
   if (process.env.VIDCORE === '0' || full.streams.some(s => isHd(s) && (!ctx.orig || s.original))) return full;
   const extra = (async () => {
     if (!(await vidcore.available())) return;
@@ -362,15 +345,17 @@ async function api(req, res, url) {
 
   if (p === '/api/health') {
     return json(res, 200, {
-      ok: true, providers: providers.map((x) => ({ id: x.id, name: x.name })),
+      ok: true, providers: [...providers, ...background].map(({id,name}) => ({id,name})),
       gapFiller: { id: vidcore.id, name: vidcore.name, available: await vidcore.available() },
-      playback: { nativeHdPlaylists: true, originalAudio: true },
+      playback: { nativeHdPlaylists: true, originalAudio: true, providerUpdates: true },
       cache: cacheStats(), prefetch: prefetch.stats(), parties: parties.stats(),
       temporarySubtitles: subs.stats(), uptime: Math.round(process.uptime()),
     });
   }
 
-  if (p === '/api/providers') return json(res, 200, { providers: providers.map((x) => ({ id: x.id, name: x.name })) });
+  if (p === '/api/providers') return json(res, 200, {
+    providers: [...providers, ...background].map(({id,name}) => ({id,name,background:background.some(p => p.id === id)})),
+  });
 
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim();
@@ -492,7 +477,16 @@ async function api(req, res, url) {
       return json(res, 200, { streams: [test], captions: [], original: null, errors: [], cached: false, timings: { total: 0 } });
     }
 
-    const result = await resolveEverything({ type, tmdbId, season, episode, orig }, {
+    const ctx = { type, tmdbId, season, episode, orig };
+    const key = resolveKey(ctx);
+    if (url.searchParams.has('after')) {
+      const after = Number(url.searchParams.get('after'));
+      if (!Number.isSafeInteger(after) || after < 0) return json(res, 400, {error:'Invalid update cursor'});
+      const fresh = await updates.since(ctx, key, after, res);
+      if (!res.destroyed) json(res, 200, fresh);
+      return;
+    }
+    const result = await resolveEverything(ctx, {
       complete: url.searchParams.get('complete') === '1',
     });
 
@@ -504,7 +498,9 @@ async function api(req, res, url) {
           .catch((e) => console.log('[prefetch] failed', e.message));
       }, 1000);
     }
-    return json(res, 200, result);
+    // Caption refreshes and speculative episode prefetches do not open
+    // extra browsers. Only a playback request starts these shared checks.
+    return json(res, 200, updates.start(key, result));
   }
 
   if (p === '/api/probe') {

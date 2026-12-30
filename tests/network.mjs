@@ -54,9 +54,13 @@ async function measure([mode,html],mbps) {
   const source=mode==='dash' ? {...sources[1],play_url:'/media/link-manifest.mpd'} :
     {...sources[0],play_url:'/media/link-master.m3u8'}
   server.config.original=source.language_code
-  const streams=[source]
-  if (mode==='lighter') streams.push({...source,key:'lighter',server:'Light',bandwidth:1950000,play_url:'/media/light.m3u8'})
-  server.config.resolve=()=>({streams,captions:[]})
+  server.config.resolve=async (_,query)=>{
+    if (mode!=='lighter') return {streams:[source],captions:[]}
+    if (!query.has('after')) return {streams:[source],source_status:{checked:0,pending:['VidFast']}}
+    await new Promise(resolve=>setTimeout(resolve,2400))
+    const light={...source,key:'lighter',providerName:'VidFast',server:'main',bandwidth:1950000,play_url:'/media/light.m3u8'}
+    return {streams:[light],source_status:{checked:1,pending:[]}}
+  }
   const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'})
   try {
     await connect(page,server)

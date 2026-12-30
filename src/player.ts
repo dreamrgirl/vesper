@@ -251,9 +251,9 @@ export class Player {
         if (signal.aborted) return
         const final = ++pass === 2 || !result.partial
         this.resolving = !final
-        this.offerCaptions(result.captions)
-        this.streaming?.receive(result.streams,final,this.preferredAudio,result.original)
-        if (final && this.menu === 'captions') void this.refreshCaptions()
+        if (!result.update) this.offerCaptions(result.captions)
+        this.streaming?.receive(result.streams,final,this.preferredAudio,result.original,result.status)
+        if (!result.update && final && this.menu === 'captions') void this.refreshCaptions()
       }
     } catch {
       if (signal.aborted) return
@@ -1083,13 +1083,16 @@ export class Player {
     this.host.classList.remove('quiet')
     this.host.classList.add('unavailable')
     this.el('.error').hidden = false
+    const checking = !!this.streaming?.status?.pending.length && !this.streaming.streams.length
     const audioUnavailable = this.streaming?.audioUnavailable
     const original = this.streaming?.originalName
     const hdUnavailable = this.streaming?.hdUnavailable
     const rejected = this.streaming?.rejectedResolution
-    this.el('.error h2').textContent = audioUnavailable ? 'Choose audio' : hdUnavailable ? '1080p unavailable' : 'Can’t play this video'
+    this.el('.error h2').textContent = checking ? 'Checking more providers' :
+      audioUnavailable ? 'Choose audio' : hdUnavailable ? '1080p unavailable' : 'Can’t play this video'
     this.el('.error p').textContent = this.title.local
       ? 'The file may be damaged or use an unsupported codec. Try an H.264 MP4 or a WebM file.'
+      : checking ? 'Playback will start if an original audio track becomes available.'
       : audioUnavailable ? 'No provider confirmed ' + (original ? 'the original ' + original + ' audio' : 'the original audio') + '. Choose a track to play.'
       : hdUnavailable ? 'No server could play this audio at 1080p or higher.' +
         (rejected ? ' A server supplied ' + rejected.width + ' × ' + rejected.height + '.' : '')
@@ -1097,7 +1100,7 @@ export class Player {
         : 'No playable streams were found. Check your connection or try again later.'
     const servers = this.host.querySelector<HTMLElement>('[data-do="servers"]')
     if (servers) {
-      servers.hidden = !this.streaming?.streams.length
+      servers.hidden = !this.streaming?.streams.length && !checking
       servers.className = 'action ' + (audioUnavailable ? 'primary' : 'secondary')
       this.el('[data-do="retry"]').className = 'action ' + (audioUnavailable ? 'secondary' : 'primary')
     }

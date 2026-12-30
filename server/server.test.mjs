@@ -9,7 +9,7 @@ import { createSession } from './dash.mjs';
 
 test('one port serves rooms, early resolution and shared streaming to eight HTTP clients', { timeout: 12_000 }, async t => {
   Object.assign(process.env, {
-    PORT:'0', RENDER:'true', WARMUP:'0', VIDCORE:'0', SLOW_PROVIDERS:'0', SUBS_ONLINE:'0', PROVIDER_BUDGET_MS:'3000',
+    PORT:'0', RENDER:'true', WARMUP:'0', VIDCORE:'0', SLOW_PROVIDERS:'1', SUBS_ONLINE:'0', PROVIDER_BUDGET_MS:'3000',
   });
   const tail = Promise.withResolvers(), slow = Promise.withResolvers();
   let requests = 0, fastCount = 0, slowCount = 0;
@@ -69,6 +69,22 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
       return {streams:[{kind:'file',language_code:'en',height:720,url:video+'/alt.mp4'}]};
     },
   });
+  const { slowProviders } = await import('./providers/slow.mjs');
+  const gates = slowProviders.map(()=>Promise.withResolvers());
+  const hits = slowProviders.map(()=>0);
+  t.after(()=>gates.forEach(g=>g.resolve()));
+  for (const [i,p] of slowProviders.entries()) {
+    p.resolve = async ctx => {
+      if (ctx.tmdbId !== '101') return {streams:[]};
+      hits[i]++;
+      await gates[i].promise;
+      if (i === 1) throw Error('Temporary provider failure');
+      if (i === 3) return {streams:[]};
+      return {streams:[{key:p.id+':main',provider:p.id,providerName:p.name,server:'main',
+        kind:i===0?'hls':i===2?'dash':'file',language_code:i===4?'ko':null,
+        url:video+(i===0?'/audio.m3u8':i===2?'/audio.mpd':'/alt.mp4'),height:i===4?1080:null}]};
+    };
+  }
   const { server } = await import('./server.mjs');
   if (!server.listening) await once(server,'listening');
   t.after(() => { server.close(); server.closeAllConnections(); });
@@ -142,6 +158,40 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   assert.equal(result.streams[1].play_url,result.streams[2].play_url);
   assert.equal(health.playback.originalAudio,true);
   assert.equal(requests,2);
+  assert.equal(health.playback.providerUpdates,true);
+  const all = (await get('/api/providers')).providers.filter(p=>p.background).map(p=>p.name);
+  assert.deepEqual(all,['VidFast','Videasy','VixSrc','VidSpark','RiveStream']);
+  providers.splice(0,providers.length,{id:'empty',resolve:async()=>({streams:[]})});
+  const watch = '/api/resolve?tmdb=101&type=movie&orig=ko&complete=1';
+  // Empty fast results still start the shared background checks.
+  const batch = await Promise.all(eight().map(()=>get(watch)));
+  assert.ok(batch.every(r=>r.streams.length===0 && r.source_status.checked===0));
+  assert.deepEqual(batch[0].source_status.pending,all);
+  const waiting = Promise.all(eight().map(()=>get(watch+'&after=0')));
+  gates[0].resolve();
+  const first = await waiting;
+  assert.ok(first.every(r=>r.source_status.checked===1 && r.streams.length===2 &&
+    r.streams.every(s=>s.play_url.startsWith('/api/proxy?') && s.hd_play_url && !s.url && !s.original)));
+  for (const [index,gate] of gates.entries()) {
+    if (!index) continue;
+    const poll = get(watch+'&after='+index);
+    gate.resolve();
+    const changed = await poll;
+    assert.equal(changed.source_status.checked,index+1);
+    if (index===2) {
+      const orig = changed.streams.find(s=>s.original);
+      assert.equal(orig.providerName,'VixSrc');
+      assert.equal(orig.language_code,'ko');
+      assert.ok(orig.play_url.startsWith('/dash/'));
+    }
+    if (index===4) assert.equal(changed.streams[0].height,1080);
+  }
+  const done = await get(watch);
+  assert.equal(done.streams[0].providerName,'RiveStream');
+  assert.deepEqual(done.source_status,{checked:5,pending:[],unavailable:['Videasy','VidSpark']});
+  assert.deepEqual(hits,[1,1,1,1,1]);
+  assert.deepEqual((await get(watch+'&after=5')).streams,[]);
+  assert.equal((await fetch(api+watch+'&after=-1')).status,400);
   ws.send(JSON.stringify({op:'leave'}));
   await once(ws,'close');
 });

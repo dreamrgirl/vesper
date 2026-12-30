@@ -1,5 +1,5 @@
 import { dashModule, hlsModule } from './assets.ts'
-import type { Stream } from './api.ts'
+import type { SourceStatus, Stream } from './api.ts'
 import { isFullHD, type Dimensions } from './quality.ts'
 import { languageName, pixels } from '../server/languages.mjs'
 import { initialSource, language, orderedSources, trackCode, trackSource, type AudioChoice } from './audio.ts'
@@ -51,6 +51,8 @@ export class StreamingSession {
   best = true
   minimumHD = false
   original = ''
+  status?: SourceStatus
+  private upgrade?: {index:number, size:Dimensions, useLower:boolean}
   private lower = new Map<string,Dimensions>()
   private useLower = false
   actual?: Dimensions
@@ -88,8 +90,10 @@ export class StreamingSession {
   private manualHD = false
   get hdUnavailable() { return this.requiresHD && (this.rejectedByManifest || Boolean(this.rejectedResolution)) }
 
-  receive(streams: Stream[], final: boolean, preferred?: AudioChoice, original?: string) {
+  receive(streams: Stream[], final: boolean, preferred?: AudioChoice, original?: string, status?: SourceStatus) {
     if (this.stopped) return
+    const pending = !!this.status?.pending.length
+    this.status = status
     this.complete = final
     if (original) this.original = original
     for (const source of streams) {
@@ -97,17 +101,32 @@ export class StreamingSession {
       if (index === -1) this.streams.push(source)
       else this.streams[index] = source
     }
-    // A full reply can reveal a better original after an early HD start.
-    // Respect manual server/quality choices and retain the current position.
-    if (final && this.best && !this.manualSource && !preferred && this.current &&
-        (this.state === 'ready' || this.state === 'loading')) {
+    // A late original can recover an empty result or a failed source.
+    // Never start a dub simply because the final lookup has finished.
+    if (this.state === 'failed' && pending) {
+      if (this.index < 0 && initialSource(this.streams,preferred) >= 0) this.state = 'resolving'
+      else if (this.index >= 0 && streams.some(s => language(s) === this.preferredLanguage)) {
+        this.useLower = false
+        this.state = 'resolving'
+      } else if (!status?.pending.length || (streams.length && this.streams.length === streams.length)) {
+        this.events.failed()
+      }
+    }
+    // A late upgrade may use a different encode. Keep the current server
+    // available until the replacement actually decodes a larger frame.
+    if (streams.length && final && this.best && !this.manualSource && !this.triedLighter &&
+        !this.upgrade && !preferred && this.current && (this.state === 'ready' || this.state === 'loading')) {
       const next = initialSource(this.streams)
       const top = this.streams[next]
       const currentPixels = this.actual ? pixels(this.actual) : pixels(this.current)
-      if (top && top !== this.current && language(top) === this.preferredLanguage &&
+      const kbps = this.engine?.safeThroughputKbps?.()
+      const fits = !top?.bandwidth || !kbps || top.bandwidth * Math.max(1,this.video.playbackRate) <= kbps * 1000
+      if (top && top !== this.current && fits && language(top) === this.preferredLanguage &&
           pixels(top) > currentPixels && !this.attempted.has(this.sourceKey(top))) {
         this.capture()
-        this.attempted.delete(this.sourceKey(this.current))
+        if (this.actual && this.state === 'ready') this.upgrade = {index:this.index,size:this.actual,useLower:this.useLower}
+        else this.attempted.delete(this.sourceKey(this.current))
+        this.useLower = !isFullHD({width:top.width || 0,height:top.height || 0})
         this.attach(next)
       }
     }
@@ -131,6 +150,7 @@ export class StreamingSession {
     if (!this.streams[index] || this.stopped) return
     this.capture()
     this.manualSource = true
+    this.upgrade = undefined
     this.attempted.clear()
     this.lower.clear()
     this.useLower = this.triedLighter = false
@@ -302,6 +322,16 @@ export class StreamingSession {
           return
         }
       }
+      if (this.upgrade) {
+        const {index:previous,useLower} = this.upgrade
+        this.upgrade = undefined
+        this.useLower = useLower
+        this.attempted.add(this.sourceKey(this.current))
+        this.rejectedResolution = undefined
+        this.rejectedByManifest = false
+        this.attach(previous)
+        return
+      }
       this.state = 'resolving'
       this.detach()
       this.tryAnother()
@@ -353,7 +383,8 @@ export class StreamingSession {
     const verify = () => {
       if (signal.aborted || this.stopped || wrongAudio || v.readyState < 1) return
       const resolution = decoded ?? {width:v.videoWidth,height:v.videoHeight}
-      if (this.requiresHD && (!resolution.width || !resolution.height || !isFullHD(resolution))) {
+      const noImprovement = this.upgrade && pixels(resolution) <= pixels(this.upgrade.size)
+      if (noImprovement || (this.requiresHD && (!resolution.width || !resolution.height || !isFullHD(resolution)))) {
         if (resolution.width && resolution.height) {
           this.recordLower(resolution)
           this.rejectedResolution = resolution
@@ -375,6 +406,7 @@ export class StreamingSession {
       if (this.at > 0 && this.at < end - .2 && Math.abs(v.currentTime - this.at) > .05) v.currentTime = this.at
       v.playbackRate = v.defaultPlaybackRate
       this.state = 'ready'
+      this.upgrade = undefined
       clearTimeout(this.timer)
       this.events.ready(this.playWhenReady)
     }
@@ -453,8 +485,10 @@ export class StreamingSession {
       enableWebVTT:false, enableIMSC1:false, enableCEA708Captions:false,
       renderTextTracksNatively:false,
     })
+    let samples = 0
     this.engine = {
       destroy: () => hls.destroy(),
+      safeThroughputKbps: () => samples >= 2 ? hls.bandwidthEstimate * .8 / 1000 : 0,
       enableAuto: () => {
         hls.startLevel = -1
         // Preserve good buffered footage. From a low fixed choice, switch
@@ -470,7 +504,8 @@ export class StreamingSession {
       const {loaded,loading,retry} = frag.stats
       const elapsed = loading.end - loading.start
       const rate = !retry && elapsed >= 80 && loaded >= 32768 ? 8000 * loaded / elapsed : 0
-      if (this.minimumHD && !this.triedLighter) {
+      if (rate) samples++
+      if ((this.minimumHD || (this.best && !this.useLower)) && !this.triedLighter && !this.upgrade) {
         const speed = this.video.playbackRate || 1
         const slow = rate && elapsed * speed > frag.duration * 1100 ? rate / speed : 0
         if (slow && slowRate) {

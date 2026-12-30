@@ -11,7 +11,7 @@
 | `/api/search` | `q` | `results` |
 | `/api/title` | `type`, `id` | Item with genres, runtime, `original_language` and `seasons[{n,name,episodes}]` |
 | `/api/season` | `id`, `n` | `episodes[{n,title,overview,still,runtime}]` |
-| `/api/resolve` | `type`, `tmdb`, optional `season`, `episode`, `orig`, `complete` | Ranked `streams`, merged `captions`, `partial`, optional `wait_for_providers` |
+| `/api/resolve` | `type`, `tmdb`, optional `season`, `episode`, `orig`, `complete`, `after` | Ranked `streams`, merged `captions`, `partial`, optional `wait_for_providers` and `source_status` |
 | `/api/captions` | Same as resolve | One additional look for `captions` if the subtitle menu opens with an empty list |
 
 An item carries a numeric TMDB `id`, `type` of `movie` or `tv`, `title`, `year`, `rating`, `overview`, `poster` and `backdrop`. TMDB paths are combined with the [TMDB image base and size](https://developer.themoviedb.org/docs/image-basics). The [catalogue model](src/catalog.ts) keeps movie and series identity separate. A movie uses a position key such as `movie:550`. An episode uses `tv:550:2:14`.
@@ -26,6 +26,8 @@ The resolver checks HLS audio renditions and DASH audio adaptation sets along wi
 
 Concurrent requests for the same title, episode and original language share a lookup. On a partial result the client makes one follow-up after 1.5 seconds, adding `complete=1` if the server advertised `wait_for_providers`. A confirmed HD original can start early. A dub, an unverified track or a low-resolution original waits for the remaining providers. Changing episodes or closing the player cancels outstanding client requests.
 
+When `playback.providerUpdates` is enabled, the final response can include `source_status` with a `checked` count and `pending` and `unavailable` lists of provider names. While `pending` has entries, repeat the request with the same title, episode and language plus `after=<checked>`. Merge the returned streams into the current choices. A 15-second response with the same counter is a heartbeat. Stop when status is absent or no checks remain. A new source can improve the default in the same language. An explicit server choice stays selected.
+
 ### Buffering and bandwidth
 
 **Best available** starts with the highest-ranked original. If no HD copy works, the best available lower resolution in the same language is allowed. **1080p minimum** explicitly enforces the [resolution check](src/quality.ts). Standard video needs at least 1080 lines. For a wider cinema crop the player also accepts at least 1920 pixels across and at least 720 lines. A 1920 × 800 frame is labelled **1080p [Widescreen]** and shown without stretching. The player checks [intrinsic dimensions](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/videoHeight) before play and on resize. Where available it also samples [decoded frame dimensions](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback) to account for non-square pixels. Pixel dimensions alone cannot detect a blurry encode or an upscale performed by the source.
@@ -34,7 +36,7 @@ Best available prefers the largest HLS or DASH picture. With the explicit 1080p 
 
 After eight seconds with no progress and insufficient media data the player can try an alternate rendition or a different server with the same language. If a decoded picture falls below the minimum the player retries from the same position. Only the viewer can relax an explicit 1080p minimum. **Auto** enables ordinary adaptive streaming. A fixed quality requests that representation when available. Higher bitrates may increase buffering on a slow connection.
 
-With the minimum active, two consecutive HLS segments that each take over 110% of their playing time to download can trigger one attempt at a lighter Full HD source. It must match the current language and have a declared peak bitrate within 82% of the slower measured transfer rate at the current playback speed. The original remains available if the alternative fails. The client never combines media segments from different servers.
+In Best available or 1080p minimum, two consecutive HLS segments that each take over 110% of their playing time to download can trigger one attempt at a lighter Full HD source. It must match the current language and have a declared peak bitrate within 82% of the slower measured transfer rate at the current playback speed. The original remains available if the alternative fails. The client never combines media segments from different servers.
 
 **Auto** releases the [hls.js quality lock](https://hlsjs.video-dev.org/api-docs/hls.js.hls.loadlevel) and keeps its bandwidth history. For lower resolutions it limits the forward queue to about eight seconds or two segments, whichever is longer. Two sufficiently fast transfers can refresh a stale estimate so the next safe switch can restore HD. DASH rebuilds the full set of representations using its last safe throughput estimate and a [recent-sample harmonic mean](https://dashif.org/dash.js/pages/usage/abr/throughput-calculation.html). Both engines keep their buffer and throughput protections. Native HLS uses the system player’s adaptive logic. With only one available encode there is no alternative quality to select.
 
