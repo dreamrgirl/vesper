@@ -28,7 +28,9 @@ Concurrent requests for the same title, episode and original language share a lo
 
 When `playback.providerUpdates` is enabled, the final response can include `source_status` with a `checked` count and `pending` and `unavailable` lists of provider names. While `pending` has entries, repeat the request with the same title, episode and language plus `after=<checked>`. Merge the returned streams into the current choices. A 15-second response with the same counter is a heartbeat. Stop when status is absent or no checks remain. A new source can improve the default in the same language. An explicit server choice stays selected.
 
-When `/api/health` reports `playback.providerDiagnostics`, `source_status.issues` can map unavailable provider names to a reason such as `{"VidFast":"http_403"}`. Possible values are `http_4xx` or `http_5xx` with numeric status codes, `busy`, `timeout`, `browser_unavailable`, `navigation_failed`, `player_error` and `no_source`. Treat the field as optional. An absent reason does not prove the provider denied access. The client builds any viewer link from the title and episode on the device. API responses cannot supply its destination or query string.
+When `/api/health` reports `playback.providerDiagnostics`, `source_status.issues` can map unavailable provider names to a reason such as `{"VidFast":"http_403"}`. Possible values are `http_4xx` or `http_5xx` with numeric status codes, `busy`, `timeout`, `browser_unavailable`, `navigation_failed`, `player_error` and `no_source`. Treat the field as optional. An absent reason does not prove the provider denied access.
+
+Clients play HLS, DASH and direct video files through Vesper. Provider web pages, popup links and iframe players are unsupported. A provider needs a media endpoint compatible with the player and the viewer’s access rights. Returning only an embed URL leaves the source unavailable.
 
 ### Buffering and bandwidth
 

@@ -1,6 +1,6 @@
 import { test, expect } from './browser.mjs'
 import { checkDenied, checkProviders, low, extra, status } from './provider-check.mjs'
-import { sources, pause } from './service.mjs'
+import { sources, pause, tracks } from './service.mjs'
 import { button, current, play, ready, video } from './party-helpers.mjs'
 
 const menu=page=>page.locator('#options')
@@ -91,75 +91,59 @@ test('delayed providers respect a manual language and requests stop on close',as
   } finally {gate.resolve();end.resolve()}
 })
 
-test('a server refusal keeps the original and offers an isolated browser link at the current position',
-  async({page,server})=>checkDenied(page,server,server.base+'/vesper/'))
+test('a provider refusal leaves the original playing in Vesper on phones',async({page,server})=>{
+  await page.setViewportSize({width:390,height:844})
+  const popups=[]
+  page.on('popup',p=>popups.push(p))
+  await checkDenied(page,server,server.base+'/vesper/')
+  expect(popups).toEqual([])
+})
 
-test('the existing Render response can open the movie page without sending private viewer state',async({page,server})=>{
-  const requests=[]
+test('the older Render response offers only in-player sources and groups unavailable providers',async({page,server})=>{
   await page.setViewportSize({width:320,height:568})
-  await page.context().route('https://vidfast.vc/**',route=>{
-    requests.push({url:route.request().url(),referer:route.request().headers().referer})
-    return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Test viewer</title>'})
-  })
   server.config.resolve=()=>({streams:[low],source_status:status(5,['VidFast'])})
-  await page.goto(server.base+'/vesper/')
-  await page.locator('#enter').click()
-  await page.locator('nav [data-page=movies]').click()
-  await page.locator('[data-id="movie:1"] [data-action=play]').first().click()
+  await open(page,server)
   await ready(page)
   await page.keyboard.press('a')
-  const direct=menu(page).getByRole('link',{name:/Open VidFast/})
-  await expect(direct).toBeVisible()
-  expect(requests).toEqual([])
-  const [tab]=await Promise.all([page.context().waitForEvent('page'),direct.click()])
-  try {
-    await expect(tab).toHaveTitle('Test viewer')
-    expect(await tab.evaluate(()=>window.opener)).toBeNull()
-    expect(requests).toHaveLength(1)
-    expect(requests[0].referer).toBeUndefined()
-    expect(new URL(requests[0].url).pathname).toBe('/movie/1')
-    await expect.poll(()=>video(page).evaluate(v=>v.paused)).toBe(true)
-    await expect(menu(page)).toBeVisible()
-  } finally { await tab.close() }
+  await expect(menu(page).locator('.providers').filter({hasText:'No source found'})).toContainText('VidFast')
+  await expect(menu(page)).not.toContainText('Server access denied')
+  await expect(page.locator('#player a,iframe,object,embed')).toHaveCount(0)
+  await expect(menu(page).getByRole('button',{name:/VidFast/})).toHaveCount(0)
+  await expect(menu(page).locator('[aria-pressed=true]')).toContainText('English · Original')
 })
 
-test('a late original cannot start playing behind an external viewer and the menu survives the final update',async({page,server})=>{
-  const gate=Promise.withResolvers()
-  server.config.resolve=async(_,query)=>{
-    if (!query.has('after')) return {streams:[],source_status:status(1,['VidFast'])}
-    await gate.promise
-    return {streams:[extra(3)],source_status:status(5,['VidFast'])}
-  }
-  try {
-    await open(page,server)
-    await button(page,'servers').click()
-    const link=menu(page).getByRole('link',{name:/Open VidFast/})
-    await expect(link).toBeVisible()
-    await link.evaluate(a=>a.addEventListener('click',e=>e.preventDefault()))
-    await link.click()
-    gate.resolve()
-    await ready(page,false)
-    await expect(menu(page)).toBeVisible()
-    await expect(menu(page).locator('[aria-pressed="true"]')).toContainText('VidSpark')
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('k')
-    await ready(page)
-  } finally {gate.resolve()}
-})
-
-test('an empty result retains the external choice and a working native VidFast stream replaces it',async({page,server})=>{
+test('an unavailable provider gives diagnostics and retry stays inside Vesper',async({page,server})=>{
   let succeeded=false
   server.config.resolve=()=>succeeded ? {streams:[extra(0)],source_status:status(5)} :
-    {streams:[],source_status:{...status(5,['VidFast']),issues:{VidFast:'http_403'}}}
+    {streams:[{kind:'iframe',play_url:'/watch/1'}],source_status:{...status(5,['VidFast']),issues:{VidFast:'http_403'}}}
   await open(page,server)
-  await expect(page.locator('#player .error p')).toContainText('try VidFast in your browser')
+  await expect(page.locator('#player .error p')).toContainText('Audio & servers')
   await button(page,'servers').click()
-  await expect(menu(page).getByRole('link',{name:/Open VidFast/})).toBeVisible()
+  await expect(menu(page)).toContainText('Server access denied')
+  await expect(page.locator('#player a,iframe,object,embed')).toHaveCount(0)
   await page.keyboard.press('Escape')
   succeeded=true
   await button(page,'retry').click()
   await ready(page)
   await page.keyboard.press('a')
-  await expect(menu(page).getByRole('link')).toHaveCount(0)
   await expect(menu(page).locator('[aria-pressed="true"]')).toContainText('VidFast')
+  await expect(menu(page)).not.toContainText('Server access denied')
+  await expect(page.locator('#player a,iframe,object,embed')).toHaveCount(0)
+  expect(paths(server)).not.toContain('/watch/1')
+})
+
+test('an in-player VidFast HLS source keeps Vesper controls, captions and quality selection',async({page,server})=>{
+  server.config.resolve=()=>({streams:[{...sources[0],providerName:'VidFast'}],captions:tracks,source_status:status(5)})
+  await open(page,server)
+  await ready(page)
+  await expect.poll(()=>video(page).evaluate(v=>v.videoHeight)).toBe(1080)
+  await expect(page.locator('.captions')).not.toBeEmpty()
+  await page.keyboard.press('a')
+  await expect(menu(page).locator('[aria-pressed=true]')).toContainText('VidFast')
+  await expect(menu(page)).toContainText('Dialogue')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('q')
+  await expect(menu(page)).toContainText('Auto')
+  await expect(page.locator('#player a,iframe,object,embed')).toHaveCount(0)
+  expect(paths(server)).toContain('/media/master.m3u8')
 })

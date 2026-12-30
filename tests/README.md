@@ -40,7 +40,7 @@ The Windows test also pairs the real executable with a separate mobile-sized Chr
 
 [Provider tests](providers.spec.mjs) cover late source discovery, original-language upgrades, manual choices and failures. Windows runs the same delayed source scenario. The server tests simulate eight viewers sharing a single provider lookup.
 
-Chrome and WebView2 also check the denied-provider menu, URL and pause behavior. The browser tests intercept the external destination, check that it receives no referrer or window opener, and exercise host and guest pauses independently. The server tests use a fake browser to verify immediate cleanup after HTTP errors and navigation failures.
+Chrome and WebView2 also verify that a provider denial leaves the original playing in Vesper. Browser tests cover older API responses, rejected embed pages, retrying and native controls with an HLS fixture labelled VidFast. The server tests use a fake browser to verify immediate cleanup after HTTP errors and navigation failures.
 
 The main suite checks eight separate viewers, full rooms, links, code entry, lobby transitions, disconnects, host reload, speed, episodes, local pause, captions, server switching, phone fullscreen, and a deliberately stalled stream. The server test runs the production HTTP and WebSocket entrypoint against synthetic providers. It holds a segment open until eight clients have each read the leading bytes and verifies that exactly one upstream request was made.
 

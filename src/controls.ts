@@ -2,7 +2,6 @@ import { captionLabel, type Caption } from './api.ts'
 import type { Boost } from './sound.ts'
 import type { StreamingSession } from './streaming.ts'
 import { resolutionLabel } from './quality.ts'
-import { providerIssue } from './provider-player.ts'
 import { orderedSources } from './audio.ts'
 import { type Title, type Episode, epCode, nextEpisode } from './catalog.ts'
 import { type Icon, icon } from './icons.ts'
@@ -140,8 +139,17 @@ function soundMenu(mode: Boost, available: boolean) {
   </fieldset>`
 }
 
-export function audioMenu(session: StreamingSession | undefined, mode: Boost, available: boolean,
-    external?: {href:string, party:'host'|'guest'|'none'}) {
+function providerIssue(code?: string) {
+  if (code === 'http_401' || code === 'http_403') return 'Server access denied'
+  if (code === 'http_429') return 'Request limit reached'
+  if (code === 'timeout') return 'Request timed out'
+  if (code === 'busy') return 'Server busy'
+  if (code === 'browser_unavailable') return 'Server browser unavailable'
+  if (code === 'navigation_failed' || code === 'player_error' || code?.startsWith('http_')) return 'Provider unavailable'
+  return 'No source found'
+}
+
+export function audioMenu(session: StreamingSession | undefined, mode: Boost, available: boolean) {
   const boost = soundMenu(mode,available)
   if (!session) return '<h3>Audio</h3>' + boost
   const buttons = orderedSources(session.streams).map(({s,i}) => {
@@ -161,24 +169,14 @@ export function audioMenu(session: StreamingSession | undefined, mode: Boost, av
     ? '<p class="option-status providers">' + title + '<small>' + esc(names.join(' · ')) + '</small></p>' : ''
   const failures = new Map<string,string[]>()
   for (const name of session.status?.unavailable ?? []) {
-    if (external && name === 'VidFast') continue
     const reason = providerIssue(session.status?.issues?.[name])
     failures.set(reason,[...(failures.get(reason) ?? []),name])
   }
   const progress = summary('Checking providers…',session.status?.pending) +
     [...failures].map(([reason,names]) => summary(reason,names)).join('')
-  const issue = session.status?.unavailable.includes('VidFast')
-    ? providerIssue(session.status.issues?.VidFast) : ''
-  const party = external?.party === 'host' ? 'Pauses your watch party' :
-    external?.party === 'guest' ? 'Outside party sync' : 'Opens in your browser'
-  const viewer = external ? `<a class="provider-link" data-do="vidfast" href="${esc(external.href)}"
-      target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
-      <span>Open VidFast<small>${[issue,party,'May show ads'].filter(Boolean).join(' · ')}</small></span>
-      ${icon('external')}
-    </a>` : ''
   const empty = session.state === 'failed' ? 'No servers available' : 'Looking for servers…'
-  return '<h3>Audio &amp; servers</h3>' + boost + '<div class="choice">' + note + buttons + viewer +
-    (progress ? '<div role="status">' + progress + '</div>' : (buttons || viewer) ? '' : '<p class="option-status">' + empty + '</p>') + '</div>'
+  return '<h3>Audio &amp; servers</h3>' + boost + '<div class="choice">' + note + buttons +
+    (progress ? '<div role="status">' + progress + '</div>' : buttons ? '' : '<p class="option-status">' + empty + '</p>') + '</div>'
 }
 
 export function qualityMenu(session: StreamingSession) {

@@ -235,13 +235,20 @@ function tracks(values: unknown): Caption[] {
   })
 }
 
+// Playback accepts media only. Never substitute a provider's viewer or
+// embed link. Keep opaque and signed media endpoints intact.
+function playbackUrl(value: unknown) {
+  const url = mediaUrl(value)
+  return url && !/\.html?$/i.test(new URL(url).pathname) ? url : ''
+}
+
 export function resolution(data: Json, titleLanguage?: string): Resolution {
   const original = languageCode(titleLanguage) || languageCode(data.original_language) || languageCode(data.original)
   const streams: Stream[] = []
   for (const value of array(data.streams)) {
     const s = object(value)
-    // Never substitute the unproxied upstream URL.
-    const play_url = mediaUrl(s.play_url)
+    if (/^(?:embed|iframe|player|html|text\/html)(?:;|$)/i.test(string(s.type))) continue
+    const play_url = playbackUrl(s.play_url)
     if (!play_url) continue
     const kind = string(s.kind).toLowerCase() || (/\.mpd(?:$|\?)/i.test(play_url) ? 'dash' : /\.m3u8(?:$|\?)/i.test(play_url) ? 'hls' : 'file')
     if (kind !== 'hls' && kind !== 'dash' && kind !== 'file') continue
@@ -252,7 +259,7 @@ export function resolution(data: Json, titleLanguage?: string): Resolution {
     const label = languageName(code) || string(s.language) || 'Unknown language'
     streams.push({
       kind, play_url, key: string(s.key) || [providerName, server, s.language, kind,play_url].join('|'),
-      hd_play_url:kind === 'hls' ? mediaUrl(s.hd_play_url) || undefined : undefined,
+      hd_play_url:kind === 'hls' ? playbackUrl(s.hd_play_url) || undefined : undefined,
       width:positive(s.width), bandwidth:positive(s.bandwidth),
       server, providerName, height, language:label, language_code:code, audioChecked:s.audio_checked === true,
       original:code && original ? code === original : typeof s.original === 'boolean' && (code || s.original) ? s.original : null,

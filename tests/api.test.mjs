@@ -1,5 +1,4 @@
 import {test} from 'node:test'
-import {vidFastLink} from '../src/provider-player.ts'
 import assert from 'node:assert/strict'
 import {apiBase,normalizeBase,mediaUrl,parseTitle,resolution,captionLabel} from '../src/api.ts'
 import {titleKey,firstEpisode,nextEpisode,seasons,tmdb} from '../src/catalog.ts'
@@ -48,16 +47,19 @@ test('type and numeric TMDB id identify catalogue records, sparse seasons suppor
   assert.equal(tmdb('//unexpected.invalid/123.jpg','w1280'),'')
 })
 
-test('external viewers get a fixed destination and only valid public title coordinates',()=>{
-  const movie={type:'movie',id:12}
-  const tv={type:'tv',id:23}
-  assert.equal(vidFastLink(movie,undefined,NaN),'https://vidfast.vc/movie/12')
-  assert.equal(vidFastLink(tv,{season:0,number:7},34.72),'https://vidfast.vc/tv/23/0/7?startAt=34')
-  for (const title of [{...movie,local:true},{...movie,id:0},{...movie,id:'42?room=123'},
-    {...movie,id:Number.MAX_SAFE_INTEGER+1},{...movie,type:'other'}])
-    assert.equal(vidFastLink(title,undefined,12),undefined)
-  for (const ep of [undefined,{season:-1,number:3},{season:1,number:0},{season:2,number:'1'}])
-    assert.equal(vidFastLink(tv,ep,10),undefined)
+test('only playable media may become sources, even when a provider advertises an external player',()=>{
+  const streams=[
+    {kind:'iframe',play_url:'https://example.test/watch'},
+    {type:'embed',play_url:'/external'},
+    {type:'text/html; charset=UTF-8',play_url:'/whatever'},
+    {kind:'file',play_url:'/player.html?video=1'},
+    {provider:'vidfast',embed_url:'https://example.test/embed',url:'https://example.test/movie/1'},
+    {provider:'vidfast',kind:'hls',play_url:'/media/index.m3u8',hd_play_url:'/player.htm'},
+    {provider:'vidfast',kind:'file',play_url:'/opaque?token=a%2Bb'},
+  ]
+  const result=resolution({streams})
+  assert.deepEqual(result.streams.map(s=>s.play_url),[apiBase+'/media/index.m3u8',apiBase+'/opaque?token=a%2Bb'])
+  assert.equal(result.streams[0].hd_play_url,undefined)
 })
 
 test('only recognized failure codes for unavailable providers survive the API boundary',()=>{

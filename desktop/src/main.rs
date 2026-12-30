@@ -18,7 +18,7 @@ use windows::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         System::{Com::*, LibraryLoader::GetModuleHandleW},
-        UI::{HiDpi::GetDpiForSystem, Shell::*, WindowsAndMessaging::*},
+        UI::{HiDpi::GetDpiForSystem, Shell::SHCreateMemStream, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -251,9 +251,8 @@ unsafe fn attach(
                 let mut uri = PWSTR::null();
                 args.Uri(&mut uri)?;
                 let uri = take_pwstr(uri);
-                if !uri.starts_with(ORIGIN) && !uri.starts_with(&format!("blob:{ORIGIN}")) {
+                if !uri.starts_with(ORIGIN) {
                     args.SetCancel(true)?;
-                    open_in_browser(&uri);
                 }
                 Ok(())
             })),
@@ -261,12 +260,8 @@ unsafe fn attach(
         )?;
         webview.add_NewWindowRequested(
             &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
-                let args = args.ok_or(E_POINTER)?;
-                args.SetHandled(true)?;
-                let mut uri = PWSTR::null();
-                args.Uri(&mut uri)?;
-                open_in_browser(&take_pwstr(uri));
-                Ok(())
+                // Suppress popups without handing them off to the system browser.
+                args.ok_or(E_POINTER)?.SetHandled(true)
             })),
             &mut token,
         )?;
@@ -274,13 +269,6 @@ unsafe fn attach(
         webview.Navigate(&HSTRING::from(ORIGIN))?;
         let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         CONTROLLER.with(|c| c.set(controller)).map_err(|_| E_UNEXPECTED.into())
-    }
-}
-
-unsafe fn open_in_browser(uri: &str) {
-    // Only web links: ShellExecute would also run local programs.
-    if uri.starts_with("https://") || uri.starts_with("http://") {
-        unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(uri), None, None, SW_SHOWNORMAL) };
     }
 }
 

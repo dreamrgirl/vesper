@@ -162,7 +162,7 @@ try {
   await checkProviders(page,server,'https://vesper.localhost/')
   console.log('Windows late providers, original upgrade, captions and pause state passed')
   await checkDenied(page,server,'https://vesper.localhost/')
-  console.log('Windows provider refusal and external viewer activation passed')
+  console.log('Windows kept refused providers inside Vesper and played the available original')
   expect(errors).toEqual([])
   console.log('Windows host passed. Media, seek, seasons, fullscreen, local selection and subtitles OK.')
 } finally { await browser.close(); await server.close(); await shared.close() }

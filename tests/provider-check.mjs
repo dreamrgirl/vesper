@@ -69,12 +69,14 @@ export async function checkProviders(page,server,url) {
   } finally {gates.forEach(g=>g.resolve())}
 }
 
-// Do not open a real third-party browser on Windows. Inspect the live link
-// at activation time, after the player's own handler has run.
+// Mixed responses can include provider web pages alongside playable media.
+// Only the media should reach the player, with the original controls intact.
 export async function checkDenied(page,server,url) {
   server.config.original='en'
   server.config.resolve=()=>({
-    streams:[low],captions:tracks,
+    streams:[low,extra(0,{kind:'iframe',play_url:'/watch/1'}),
+      extra(0,{kind:'file',play_url:'/player.html?title=1'})],
+    captions:tracks,viewer_url:'/watch/1',
     source_status:{...status(5,['VidFast','Videasy','VixSrc']),issues:{
       VidFast:'http_403',Videasy:'timeout',VixSrc:'https://invalid.example/private?secret=notpublic',
     }},
@@ -83,33 +85,23 @@ export async function checkDenied(page,server,url) {
   await page.locator('#enter').click()
   await play(page)
   await ready(page)
+  const player=page.locator('#player')
+  const at=await current(page)
   await page.keyboard.press('a')
   const menu=page.locator('#options')
-  const direct=menu.getByRole('link',{name:/Open VidFast/})
-  await expect(direct).toContainText('Server access denied')
-  await expect(direct).toContainText('May show ads')
-  await expect(direct).toHaveAttribute('rel','noopener noreferrer')
-  await expect(direct).toHaveAttribute('target','_blank')
+  await expect(menu.locator('.providers').filter({hasText:'Server access denied'})).toContainText('VidFast')
   await expect(menu).toContainText('Request timed out')
   await expect(menu).not.toContainText('notpublic')
   await expect(menu.locator('button[aria-pressed=true]')).toContainText('English · Original')
-  await video(page).evaluate(v=>{v.currentTime=9})
-  await expect.poll(()=>current(page)).toBeGreaterThan(9)
-  await page.evaluate(()=>{
-    document.addEventListener('click',e=>{
-      const a=e.target.closest('a.provider-link')
-      if(a) { e.preventDefault(); window.activatedUrl=a.href }
-    })
-  })
-  await direct.focus()
-  await page.keyboard.press('Enter')
-  await expect.poll(()=>paused(page)).toBe(true)
-  const location=new URL(await page.evaluate(()=>window.activatedUrl))
-  expect(location.origin).toBe('https://vidfast.vc')
-  expect(location.pathname).toMatch(/^\/tv\/1\/\d+\/\d+$/)
-  expect([...location.searchParams.keys()]).toEqual(['startAt'])
-  expect(Math.abs(+location.searchParams.get('startAt')-await current(page))).toBeLessThan(1.1)
+  await expect(menu.locator('[data-do^=source-]')).toHaveCount(1)
+  await expect(player.locator('a,iframe,object,embed')).toHaveCount(0)
+  await expect(player.locator('video')).toHaveCount(1)
+  await expect.poll(()=>current(page)).toBeGreaterThan(at+.2)
+  expect(await paused(page)).toBe(false)
+  expect(server.calls.some(c=>c.path==='/watch/1'||c.path==='/player.html')).toBe(false)
   await page.keyboard.press('Escape')
+  await page.keyboard.press('k')
+  await ready(page,false)
   await button(page,'back').click()
-  await expect(page.locator('#player')).toBeHidden()
+  await expect(player).toBeHidden()
 }
