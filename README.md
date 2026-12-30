@@ -25,9 +25,22 @@ A streaming and local video player for Windows and the browser. Both clients use
 - **Windows x64** — Run [Vesper.exe](release/Vesper.exe) with [WebView2Loader.dll](release/WebView2Loader.dll) beside it. To move both files to another PC, extract the [Windows ZIP](release/Vesper-Windows-x64.zip) first. The unsigned Rust app uses the installed Microsoft Edge WebView2 runtime.
 - **Browser** — Open [Vesper.html](release/Vesper.html) in current Chrome or Edge. It contains the interface, font and both playback engines. No local web server is required for this file.
 
-The catalogue and streaming service must be running separately. The default address is `http://localhost:8787` on the device where Vesper runs. The client does not start, install or modify that service. If it is unavailable, use **Retry**, choose **Connection settings**, or open a local file. A browser may ask for permission to connect to the local network.
+The [hosted site](https://dreamrgirl.github.io/vesper/) and Windows package use the public Vesper API by default. An unconfigured development build uses `http://localhost:8787`. The client does not install or start the service. If it is unavailable, use **Retry**, choose **Connection settings**, or open a local file. A browser may ask for permission to connect to the local network.
 
 **Connection settings** is also at the bottom of each catalogue page. Enter a trusted HTTP or HTTPS base URL without the `/api` suffix. A path prefix is supported. Save to reload. Clear the field to restore the build default. Browser and desktop settings are separate. For a hosted build, set `VITE_API_BASE_URL` before building. The runtime setting takes precedence.
+
+## Watch together
+
+1. Select **Watch party** in the header or the people icon in a streaming video. Choose **Start a party**. Starting from a video pauses it while friends join.
+2. Select the code to copy it, or use **Copy link**. Anyone with the invite can join without an account. Share it privately.
+3. Open the link and select **Join watch party**. In the Windows app, paste either the code or the entire link into **Watch party** and select **Join**.
+4. The host chooses a title or returns to the video and presses Play. Guests follow play, pause, seeking, speed and episode changes. If a browser blocks autoplay, tap Play once.
+
+Windows and browser users can host each other. Each viewer plays a separate stream and can set their own server, audio, quality and captions. A guest can pause locally and press Play to catch up. Different cuts can have different timing. Choose the same version for the closest sync. Local files stay on the device and are excluded from rooms.
+
+The host can return to browse to choose another title. **End party** closes the room. A guest can **Leave party** to keep watching alone. After a short network interruption Vesper tries to reconnect automatically. After a reload select **Rejoin party** within 45 seconds. The default room holds eight people including the host and expires after 12 hours. A server restart ends active rooms.
+
+For a local Windows video service, set **API base URL** to its address and keep **Watch party server** on the same public service as your friends. The packaged clients already default to the shared room server. Do not expose a private PC service or put credentials in an invite.
 
 ## Watch and switch
 

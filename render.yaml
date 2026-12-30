@@ -12,3 +12,5 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22.18.0
+      - key: PARTY_SIZE
+        value: "8"

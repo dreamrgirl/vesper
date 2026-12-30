@@ -11,18 +11,37 @@
 | `/api/search` | `q` | `results` |
 | `/api/title` | `type`, `id` | Item with genres, runtime, `original_language` and `seasons[{n,name,episodes}]` |
 | `/api/season` | `id`, `n` | `episodes[{n,title,overview,still,runtime}]` |
-| `/api/resolve` | `type`, `tmdb`, optional `season`, `episode`, `orig` | Ranked `streams`, merged `captions`, `partial` |
+| `/api/resolve` | `type`, `tmdb`, optional `season`, `episode`, `orig`, `complete` | Ranked `streams`, merged `captions`, `partial`, optional `wait_for_providers` |
 | `/api/captions` | Same as resolve | One additional look for `captions` if the subtitle menu opens with an empty list |
 
 An item carries a numeric TMDB `id`, `type` of `movie` or `tv`, `title`, `year`, `rating`, `overview`, `poster` and `backdrop`. TMDB paths are combined with the [TMDB image base and size](https://developer.themoviedb.org/docs/image-basics). The [catalogue model](src/catalog.ts) keeps movie and series identity separate. A movie uses a position key such as `movie:550`. An episode uses `tv:550:2:14`.
 
-Opening a title starts a metadata lookup. If it is still pending after 1.2 seconds, playback can resolve with the known identifiers. The selected season loads in parallel with the stream request. Other seasons load when selected. New searches cancel superseded queries.
+Opening a title starts a metadata lookup. Playback waits up to 350 ms for a missing original language and can proceed immediately if it is known. The selected season loads alongside the stream request. Other seasons load when selected. New searches cancel superseded queries.
 
 ## Playback
 
 The [streaming controller](src/streaming.ts) consumes only `stream.play_url`. The `kind` determines whether to attach [hls.js](https://github.com/video-dev/hls.js), [dash.js](https://dashif.org/dash.js/pages/quickstart/setup.html) or direct media. The HLS engine falls back to native HLS on compatible devices without Media Source support. The build uses the local compressed modules under `engines/`. A hosted deployment must permit local scripts, blob modules and media, the configured service, and images from `image.tmdb.org`.
 
-A partial result is usable immediately. Vesper reissues the same query once after 1.5 seconds, merges new sources and tracks, and leaves the current stream running. A failed refresh leaves a working stream alone. Switching episodes or closing the player aborts the fetches, timer, media attachment and subtitle request.
+The first playable response can arrive before quality probes, captions and slower providers finish. A dub gets a 350 ms grace period for original audio. Concurrent requests for the same type, ID, episode and original language share an in-flight lookup. On a partial result the client makes one follow-up request after 1.5 seconds, adding `complete=1` only if the server advertised `wait_for_providers`. This waits for the rest of the existing job. It updates the menus while the selected stream keeps playing. Changing episodes or closing the player cancels the client requests.
+
+### Buffering and bandwidth
+
+HLS starts with a low rendition and uses adaptive bitrate after measuring real segments. DASH uses a 1.5 second initial buffer target. After eight seconds with no progress and insufficient media data the player can try an untried source in the same language. The normal startup deadline and terminal-error fallback still apply. These settings cannot increase a viewer’s internet speed.
+
+The relay streams bytes as they arrive. Identical finite HLS and DASH segments can share an upstream download and a short-lived in-memory copy. Keys include the complete URL and request headers. The pool skips ranges, unknown lengths, responses over 8 MiB and private or non-cacheable responses. It reserves capacity for requested segments and looks ahead by at most two segments. Render defaults to 48 MiB of retained segments and six active pool downloads. The separate next-episode lookup is off on Render unless `PREFETCH_NEXT=1`.
+
+Splitting a movie across unrelated providers can mix different edits, timestamps, audio and keyframes. [HLS variant streams must align](https://www.rfc-editor.org/rfc/rfc8216.html#section-6.2.4). For a catalogue you control, use aligned renditions with equivalent CDN mirrors and [content steering](https://reference.dashif.org/dash.js/v5.2.0/samples/advanced/content-steering.html). The current player switches complete sources and preserves playback position.
+
+## Watch party protocol
+
+The [room service](server/party.mjs) upgrades `/api/party` on the existing HTTP port. The [client](src/party.ts) converts HTTPS to WSS and HTTP to WS. The party endpoint comes from the saved watch party setting, then `VITE_PARTY_BASE_URL`, then the build’s `VITE_API_BASE_URL`, then the current API. Set `VITE_SITE_URL` when building standalone clients to give them a public invite destination. The invite fragment contains only a guest code. Pasting a link never changes the API endpoints.
+
+- Send `create`, `join` with an eight-character `code`, or `resume` with the code and a private `token`. The `joined` response returns the viewer’s seat, token and projected room clock. Seat zero is the host. A token stays in that tab’s session storage.
+- Host `sync` messages contain only a catalogue coordinate (type, numeric ID and optional season and episode), seconds, playing state and speed. Null media returns everyone to the lobby. The service projects elapsed time for late joiners and accounts for measured connection delay. Guests receive `state` updates and correct playback if drift exceeds 0.8 seconds during play or 0.1 seconds when paused.
+- `status` and `roster` report anonymous readiness. Guests can `refresh` their clock and `leave`. A host leaving ends the room. An unexpected host disconnect freezes the clock and reserves the seat for 45 seconds. The server discards a room after 12 hours. The service limits control payloads to 4 KiB and rate-limits connections and messages.
+- `PARTY_SIZE` defaults to 8 including the host (range 2–32). `PARTY_ORIGINS` is a comma-separated replacement for the built-in Pages, WebView2 and portable-file origins (`https://dreamrgirl.github.io,https://vesper.localhost,null`). Loopback and same-host HTTPS are also allowed. Only include `null` if serving portable documents. Keep one service instance while rooms are in memory. A deploy loses active rooms. Before scaling horizontally use shared room storage and publish/subscribe because [Render distributes connections across instances](https://render.com/docs/websocket).
+
+`/api/health` exposes aggregate room, connection, and relay cache counts. A room limit is separate from service capacity. At 4 Mbps per viewer, eight relayed streams use about 14.4 GB per hour before overhead. Shared downloads reduce upstream requests. [Render measures outbound data for every copy](https://render.com/docs/outbound-bandwidth). Check the workspace’s usage and bandwidth allowance. A [free service can take about a minute to wake](https://render.com/docs/free).
 
 The server menu shows `language`, `original`, `server`, `providerName` and `height`. Quality choices combine manifest representations and the available server heights. A source change saves the time and play state, detaches the previous engine and restores the state after the new metadata arrives. A current-manifest quality choice uses the engine's own controls. The client does not use the upstream debug URL or synthesize proxy headers.
 

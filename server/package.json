@@ -3,9 +3,10 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Stream resolver + subtitle service for the Vesper web player",
+  "description": "Streaming, subtitles and watch parties for Vesper",
   "scripts": {
     "start": "node server.mjs",
+    "test": "node --test server.test.mjs",
     "postinstall": "PLAYWRIGHT_BROWSERS_PATH=0 playwright-core install chromium || true"
   },
   "engines": {
@@ -13,6 +14,7 @@
   },
   "dependencies": {
     "libsodium-wrappers-sumo": "0.9.0",
-    "playwright-core": "^1.66.1"
+    "playwright-core": "^1.66.1",
+    "ws": "8.23.4"
   }
 }

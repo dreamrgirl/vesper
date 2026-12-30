@@ -1,105 +1,160 @@
-// Segment prefetch buffer.
-//
-// hls.js / dash.js ask for one segment at a time. A provider CDN is usually limited
-// per connection, so the player sits idle between requests. Here the server starts
-// downloading the next few segments as soon as one is requested and serves them from
-// memory when the player asks — turning a serial download into a pipelined one
-// without touching the player.
-//
-// Some CDNs (vidcore) stall when several connections hit them at once, so concurrency
-// is capped per host.
-const MAX_BYTES = 220 * 1024 * 1024;   // memory ceiling for buffered segments
-const PARALLEL = 10;                   // global cap
-const PER_HOST = 4;                    // cap per CDN host
-const DOWNLOAD_TIMEOUT = 20000;
+// Identical, finite segments share one upstream request. Every viewer has an
+// independent cursor, so the slowest viewer cannot block the rest of a room.
+const MiB = 1024 * 1024;
+const render = ['true','1'].includes(process.env.RENDER);
+const keyOf = (url, headers) => JSON.stringify([url, Object.entries(headers).sort()]);
 
-const cache = new Map();               // url -> { buf, ts }
-const inflight = new Map();            // url -> Promise<Buffer|null>
-let bytes = 0;
-let active = 0;
-const activeHost = new Map();
-const queue = [];
+function streamFor(job) {
+  let cursor = 0;
+  return new Response(new ReadableStream({
+    async pull(controller) {
+      while (cursor === job.chunks.length && !job.done) await job.next.promise;
+      if (cursor < job.chunks.length) controller.enqueue(job.chunks[cursor++]);
+      else if (job.error) controller.error(job.error);
+      else controller.close();
+    },
+  }), { headers: job.headersOut });
+}
 
-const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
+export function createPool({
+  capacity = (render ? 48 : 96) * MiB, maxItem = 8 * MiB,
+  parallel = render ? 6 : 8, perHost = 4, ttl = 90_000,
+  fetcher = fetch,
+} = {}) {
+  const cache = new Map(), jobs = new Map(), hosts = new Map(), queue = [];
+  let bytes = 0, running = 0, speculative = 0, hits = 0, joined = 0;
 
-function evict() {
-  while (bytes > MAX_BYTES && cache.size) {
-    const oldest = cache.keys().next().value;
-    const e = cache.get(oldest);
-    bytes -= e.buf.length;
-    cache.delete(oldest);
+  function drop(key) {
+    bytes -= cache.get(key).length;
+    cache.delete(key);
   }
-}
 
-function touch(url) {
-  const e = cache.get(url);
-  if (!e) return null;
-  cache.delete(url);            // re-insert to mark as most-recently-used
-  cache.set(url, e);
-  return e.buf;
-}
-
-function schedule() {
-  while (active < PARALLEL && queue.length) {
-    const idx = queue.findIndex((job) => (activeHost.get(job.host) || 0) < PER_HOST);
-    if (idx < 0) return;
-    const [job] = queue.splice(idx, 1);
-    active++;
-    activeHost.set(job.host, (activeHost.get(job.host) || 0) + 1);
-    job.run().finally(() => {
-      active--;
-      activeHost.set(job.host, (activeHost.get(job.host) || 1) - 1);
-      schedule();
-    });
+  function remember(job) {
+    job.expires = Date.now() + job.ttl;
+    bytes += job.length;
+    cache.set(job.key, job);
+    while (bytes > capacity || cache.size > 512) drop(cache.keys().next().value);
   }
-}
 
-async function download(url, headers, attempt = 0) {
-  try {
-    const r = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT) });
-    if (!r.ok) throw new Error('http ' + r.status);
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (!buf.length) throw new Error('empty');
-    if (cache.has(url)) bytes -= cache.get(url).buf.length;
-    cache.set(url, { buf, ts: Date.now() });
-    bytes += buf.length;
-    evict();
-    return buf;
-  } catch {
-    if (attempt === 0) return download(url, headers, 1);   // one retry, usually the connection was cold
-    return null;
+  async function download(job) {
+    const abort = new AbortController();
+    const deadline = setTimeout(() => abort.abort(), 12_000);
+    try {
+      const response = await fetcher(job.url, { headers: job.headers, signal: abort.signal });
+      const length = Number(response.headers.get('content-length'));
+      const policy = response.headers.get('cache-control') || '';
+      const age = Number(response.headers.get('age')) || 0;
+      const seconds = policy.match(/\bs-maxage\s*=\s*"?(\d+)/i) ?? policy.match(/\bmax-age\s*=\s*"?(\d+)/i);
+      job.ttl = seconds ? Math.min(ttl, (Number(seconds[1]) - age) * 1000) : ttl;
+      // Pass large files, partial transfers and unbounded responses through.
+      // They must never compete with the bounded segment cache for memory.
+      if (response.status !== 200 || !response.body || !(length > 0 && length <= maxItem) ||
+          response.headers.has('content-encoding') || response.headers.has('set-cookie') ||
+          response.headers.get('vary') === '*' || job.ttl <= 0 || /no-store|no-cache|private/i.test(policy)) {
+        if (job.wanted) job.direct = response;
+        else await response.body?.cancel();
+        return;
+      }
+      job.headersOut = { 'content-length': String(length), 'content-type': response.headers.get('content-type') || 'application/octet-stream' };
+      job.ready.resolve();
+      for await (const chunk of response.body) {
+        job.length += chunk.byteLength;
+        if (job.length > length) throw Error('Oversized media segment');
+        job.chunks.push(chunk);
+        job.next.resolve();
+        job.next = Promise.withResolvers();
+      }
+      if (job.length !== length) throw Error('Truncated media segment');
+      remember(job);
+    } catch (error) {
+      job.error = error;
+    } finally {
+      clearTimeout(deadline);
+      job.done = true;
+      job.ready.resolve();
+      job.next.resolve();
+      jobs.delete(job.key);
+    }
   }
-}
 
-/** Blocking get: returns the segment bytes, waiting for an in-flight download if needed. */
-export async function get(url, headers) {
-  const hit = touch(url);
-  if (hit) return hit;
-  if (inflight.has(url)) return inflight.get(url);
-  const p = download(url, headers).finally(() => inflight.delete(url));
-  inflight.set(url, p);
-  return p;
-}
-
-/** Fire-and-forget warm-up of the next segments (per-host capped). */
-export function warm(urls, headers) {
-  for (const url of urls) {
-    if (!url || cache.has(url) || inflight.has(url)) continue;
-    if (queue.some((j) => j.url === url)) continue;
-    queue.push({
-      url,
-      host: hostOf(url),
-      run: () => {
-        if (cache.has(url)) return Promise.resolve();
-        const p = download(url, headers).finally(() => inflight.delete(url));
-        inflight.set(url, p);
-        return p;
-      },
-    });
+  function drain() {
+    while (running < parallel && queue.length) {
+      const index = queue.findIndex(j => {
+        const count = hosts.get(j.host) || 0;
+        return j.wanted ? count < perHost :
+          speculative < 2 && running < parallel - 2 && count < perHost - 1;
+      });
+      if (index < 0) return;
+      const [job] = queue.splice(index, 1);
+      const warm = !job.wanted;
+      if (warm) speculative++;
+      running++;
+      hosts.set(job.host, (hosts.get(job.host) || 0) + 1);
+      download(job).finally(() => {
+        running--;
+        if (warm) speculative--;
+        const count = hosts.get(job.host) - 1;
+        if (count) hosts.set(job.host, count);
+        else hosts.delete(job.host);
+        drain();
+      });
+    }
   }
-  schedule();
+
+  function request(url, headers, wanted) {
+    const key = keyOf(url, headers);
+    const saved = cache.get(key);
+    if (saved && saved.expires > Date.now()) {
+      if (wanted) {
+        hits++;
+        cache.delete(key);
+        cache.set(key, saved);
+      }
+      return saved;
+    }
+    if (saved) drop(key);
+    const pending = jobs.get(key);
+    if (pending) {
+      if (wanted) {
+        joined++;
+        pending.wanted = true;
+        const i = queue.indexOf(pending);
+        if (i >= 0) { queue.splice(i, 1); queue.unshift(pending); drain(); }
+      }
+      return pending;
+    }
+    if (queue.length >= (wanted ? 48 : 12)) return;
+    const job = {
+      key, url, headers, wanted, host: new URL(url).host, length: 0, chunks: [],
+      ready: Promise.withResolvers(), next: Promise.withResolvers(),
+    };
+    jobs.set(key, job);
+    if (wanted) queue.unshift(job);
+    else queue.push(job);
+    drain();
+    return job;
+  }
+
+  async function get(url, headers, upcoming = []) {
+    const job = request(url, headers, true);
+    if (!job) return null;
+    await job.ready.promise;
+    if (job.direct) {
+      const response = job.direct;
+      job.direct = undefined;
+      return response;
+    }
+    if (!job.headersOut) return null;
+    for (const next of upcoming.slice(0, 2)) {
+      if (next) request(next, headers, false);
+    }
+    return streamFor(job);
+  }
+
+  function stats() {
+    return { entries: cache.size, mb: Math.round(bytes / MiB), queued: queue.length, active: running, hits, joined };
+  }
+  return { get, stats };
 }
 
-export function stats() {
-  return { entries: cache.size, mb: Math.round(bytes / 1048576), queued: queue.length, active };
-}
+export const { get, stats } = createPool();

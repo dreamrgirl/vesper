@@ -3,10 +3,15 @@ import { verifyCatalogue } from './live.mjs'
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { back, button, create, join, leave, paused, ready, synced } from './party-helpers.mjs'
 
 const port = Number(process.argv[2])
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Expected a WebView2 test port.')
 const server = await service()
+const shared = await service()
+// Optional deployment check. Only room messages use the live service.
+const liveParty = process.env.VESPER_LIVE_PARTY === '1'
+const site = liveParty ? 'https://dreamrgirl.github.io/vesper/' : shared.base+'/vesper/'
 const browser = await chromium.connectOverCDP('http://127.0.0.1:' + port)
 try {
   const context = browser.contexts()[0]
@@ -21,7 +26,7 @@ try {
     await verifyCatalogue(page)
     console.log('WebView2 connected to the default API and TMDB')
   }
-  await connect(page,server)
+  await connect(page,server,liveParty ? null : shared)
   await page.goto('https://vesper.localhost/')
   await page.reload()
   await page.locator('#enter svg').waitFor()
@@ -101,6 +106,41 @@ try {
   await page.locator('[data-do=back]').click()
   await expect(page.locator('[aria-label="On This Device"]')).toBeVisible()
   await expect(page.locator('[aria-label="Continue Watching"]')).toBeVisible()
+  // The PC fetches its own video. A separate browser uses the shared service
+  // for both video and room messages, just as it would on the hosted site.
+  const chrome=await chromium.launch({channel:process.env.BROWSER || 'chrome'})
+  try {
+    const web=await chrome.newPage({reducedMotion:'reduce',viewport:{width:390,height:844},isMobile:true,hasTouch:true})
+    await connect(web,shared,liveParty ? null : shared)
+    web.on('pageerror', error=>errors.push(error.message))
+    if (liveParty) await web.context().grantPermissions(['local-network-access'],{origin:new URL(site).origin})
+    await web.goto(site)
+    await web.locator('#enter').click()
+    await expect(web.locator('.feature h1')).toHaveText('Season Test')
+    for (const [host,guest] of [[page,web],[web,page]]) {
+      const code=await create(host)
+      await back(host)
+      await join(guest,host===web ? site+'#party='+code : code)
+      await expect(guest.locator('#party-members')).toContainText('Guest 1 (you)')
+      await host.locator('.feature .primary').click()
+      await Promise.all([ready(host),ready(guest)])
+      await synced(host,guest)
+      await host.keyboard.press('Space')
+      await expect.poll(()=>paused(guest)).toBe(true)
+      await host.keyboard.press('4')
+      await synced(host,guest,.2)
+      await host.keyboard.press('Space')
+      await ready(guest)
+      await leave(host)
+      await expect.poll(()=>paused(guest)).toBe(true)
+      if (!liveParty) await expect.poll(()=>shared.parties.stats().rooms).toBe(0)
+      await Promise.all([button(host,'back').click(),button(guest,'back').click()])
+      await expect(page.locator('#player')).toBeHidden()
+      await expect(web.locator('#player')).toBeHidden()
+      console.log(host===web ? 'Browser host to Windows guest passed' : 'Windows host to browser guest passed')
+    }
+    expect(server.parties.stats().connections).toBe(0)
+  } finally { await chrome.close() }
   expect(errors).toEqual([])
   console.log('Windows host passed. Media, seek, seasons, fullscreen, local selection and subtitles OK.')
-} finally { await browser.close(); await server.close() }
+} finally { await browser.close(); await server.close(); await shared.close() }

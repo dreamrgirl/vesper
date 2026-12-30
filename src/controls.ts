@@ -37,6 +37,7 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean) {
     <div class="mobile-title">${heading}</div>
     <div class="top-tools">
       <button data-do="fit" aria-label="Fill screen">Fill</button>
+      ${t.local ? '' : control('party','people','Watch party')}
       ${control('open','folder','Open video (Ctrl+O)')}
       ${control('keys','keyboard','Keyboard shortcuts (?)', true)}
     </div>

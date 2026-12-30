@@ -1,0 +1,5 @@
+/.toolchain/
+/.gnu/
+/WebView2Loader.dll
+/target/
+/Vesper.exe

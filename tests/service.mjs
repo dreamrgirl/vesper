@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
 import { extname, resolve } from 'node:path'
 import { once } from 'node:events'
+import { attachParties } from '../server/party.mjs'
 
 const title = (type,id,name) => ({
   type,id,title:name,year:'2023',rating:7.2,overview:'A short description for the catalogue.',
@@ -26,7 +27,7 @@ const mime = {'.m3u8':'application/vnd.apple.mpegurl','.ts':'video/mp2t','.mp4':
 const fixture = resolve('.dev/media')
 export const pause = ms => new Promise(resolve=>setTimeout(resolve,ms))
 
-export async function service() {
+export async function service(partyOptions) {
   const calls = []
   const config = {
     metadataDelay:0,
@@ -54,6 +55,10 @@ export async function service() {
       res.end(JSON.stringify(o))
     }
     try {
+      if (p==='/vesper/') {
+        res.setHeader('Content-Type','text/html; charset=utf-8')
+        return res.end(readFileSync(resolve('release/Vesper.html')))
+      }
       if (p==='/api/home') return json(await config.home())
       if (p==='/api/browse') {
         const tv=q.get('type')==='tv'
@@ -101,20 +106,23 @@ export async function service() {
       res.writeHead(404).end()
     } catch { if (!res.headersSent) res.writeHead(500); res.end() }
   })
+  const parties=attachParties(server,partyOptions)
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   const base='http://127.0.0.1:'+server.address().port
-  return {base,calls,config,close:async()=>{
+  return {base,calls,config,parties,close:async()=>{
+    parties.close()
     const closed = once(server,'close')
     server.close()
     server.closeAllConnections()
     await closed
   }}
 }
-export async function connect(page,server) {
-  await page.addInitScript(base=>{
+export async function connect(page,server,partyServer=server) {
+  await page.addInitScript(([base,party])=>{
     if (!localStorage.getItem('vesper.apiBase')) localStorage.setItem('vesper.apiBase',JSON.stringify(base))
-  },server.base)
+    if (party && !localStorage.getItem('vesper.partyBase')) localStorage.setItem('vesper.partyBase',JSON.stringify(party))
+  },[server.base,partyServer?.base])
   await page.route('https://image.tmdb.org/**',route=>route.fulfill({
     contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#2f435b"/></svg>',
   }))

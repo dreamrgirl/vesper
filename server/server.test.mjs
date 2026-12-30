@@ -1,0 +1,92 @@
+// Exercise the Render entrypoint with two synthetic providers and a finite
+// test segment. All requests in this test stay on the loopback interface.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import WebSocket from 'ws';
+
+test('one port serves rooms, early resolution and shared streaming to eight HTTP clients', { timeout: 12_000 }, async t => {
+  Object.assign(process.env, {
+    PORT:'0', RENDER:'true', WARMUP:'0', VIDCORE:'0', SUBS_ONLINE:'0', PROVIDER_BUDGET_MS:'3000',
+  });
+  const tail = Promise.withResolvers(), slow = Promise.withResolvers();
+  let requests = 0, fastCount = 0, slowCount = 0;
+  const upstream = createServer(async (req,res) => {
+    if (req.url === '/test.m3u8') {
+      res.writeHead(200, {'content-type':'application/vnd.apple.mpegurl'});
+      return res.end('#EXTM3U\n#EXTINF:2.0,\npart.ts\n#EXT-X-ENDLIST\n');
+    }
+    if (req.url !== '/part.ts') return res.writeHead(404).end();
+    requests++;
+    if (req.headers.range) {
+      return res.writeHead(206, {'content-range':'bytes 1-2/6','content-length':'2'}).end('bc');
+    }
+    res.writeHead(200, {'content-length':'6','content-type':'video/mp2t'});
+    res.write('abc');
+    await tail.promise;
+    res.end('def');
+  });
+  upstream.listen(0,'127.0.0.1');
+  await once(upstream,'listening');
+  t.after(() => {
+    slow.resolve();
+    tail.resolve();
+    upstream.close();
+    upstream.closeAllConnections();
+  });
+  const video = 'http://127.0.0.1:' + upstream.address().port;
+  const { providers } = await import('./providers/index.mjs');
+  providers.splice(0,providers.length,{
+    id:'fast',resolve:async () => {
+      fastCount++;
+      return {streams:[{kind:'hls',language_code:'en',height:360,url:video+'/test.m3u8'}]};
+    },
+  },{
+    id:'slow',resolve:async () => {
+      slowCount++;
+      await slow.promise;
+      return {streams:[{kind:'file',language_code:'en',height:720,url:video+'/alt.mp4'}]};
+    },
+  });
+  const { server } = await import('./server.mjs');
+  if (!server.listening) await once(server,'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const api = 'http://127.0.0.1:' + server.address().port;
+  const ws = new WebSocket(api.replace('http:','ws:')+'/api/party',{ origin:'https://vesper.localhost' });
+  t.after(() => ws.terminate());
+  await once(ws,'open');
+  ws.send(JSON.stringify({op:'create'}));
+  const [response] = await once(ws,'message');
+  assert.equal(JSON.parse(response).id,0);
+  const get = async path => (await fetch(api+path)).json();
+  const path = '/api/resolve?tmdb=12&type=movie&orig=en';
+  const eight = () => Array.from({length:8});
+  const early = await Promise.all(eight().map(()=>get(path)));
+  assert.deepEqual([fastCount,slowCount],[1,1]);
+  assert.ok(early.every(r => r.partial && r.wait_for_providers && r.streams.length === 1));
+  const manifests = await Promise.all(early.map(async r => (await fetch(api+r.streams[0].play_url)).text()));
+  const segments = manifests.map(m => m.split('\n').find(line=>line.startsWith('/api/proxy?')));
+  assert.ok(segments.every(path=>path && path.includes('&pl=')));
+  const bodies = await Promise.all(segments.map(async path => (await fetch(api+path)).body.getReader()));
+  for (const reader of bodies) assert.equal(Buffer.from((await reader.read()).value).toString(),'abc');
+  assert.equal(requests,1);
+  tail.resolve();
+  for (const reader of bodies) assert.equal(Buffer.from((await reader.read()).value).toString(),'def');
+  const range = await fetch(api+segments[0],{headers:{Range:'bytes=1-2'}});
+  assert.equal(range.status,206);
+  assert.equal(range.headers.get('content-range'),'bytes 1-2/6');
+  assert.equal(await range.text(),'bc');
+  assert.equal(requests,2);
+  const pending = Promise.all(eight().map(()=>get(path+'&complete=1')));
+  slow.resolve();
+  const complete = await pending;
+  assert.ok(complete.every(r => !r.partial && r.streams.length === 2));
+  assert.deepEqual([fastCount,slowCount],[1,1]);
+  const health = await get('/api/health');
+  assert.equal(health.parties.rooms,1);
+  assert.equal(health.prefetch.joined,7);
+  assert.ok(!JSON.stringify(health).includes(JSON.parse(response).code));
+  ws.send(JSON.stringify({op:'leave'}));
+  await once(ws,'close');
+});

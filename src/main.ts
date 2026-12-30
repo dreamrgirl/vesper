@@ -3,8 +3,11 @@ import './browse.css'
 import './responsive.css'
 import './player.css'
 import './network.css'
+import './party.css'
 import * as api from './api.ts'
-import { titleKey, type Title, type LocalTitle, type RemoteTitle, type Episode } from './catalog.ts'
+import { titleKey, episodeAt, type Title, type LocalTitle, type RemoteTitle, type Episode } from './catalog.ts'
+import { Party } from './party.ts'
+import { partyControls } from './party-ui.ts'
 import { inProgress, resumeEpisode, forget, storedCards, toggleList, inList } from './history.ts'
 import { logo, icon } from './icons.ts'
 import { rail, hero, tile, detail, listButton, episodeRows } from './views.ts'
@@ -17,6 +20,8 @@ const header = required('#header')
 const browse = required('#browse')
 const details = required<HTMLDialogElement>('#details')
 const screen = required<HTMLDialogElement>('#player')
+const party = new Party()
+const room = partyControls(party)
 const search = required('#search')
 const query = required<HTMLInputElement>('#query')
 const files = required<HTMLInputElement>('#files')
@@ -45,9 +50,12 @@ const known = new Map<string,RemoteTitle>(storedCards().map(t => [titleKey(t),t]
 const lookup = (id?: string) => id ? known.get(id) ?? local.find(t => titleKey(t) === id) : undefined
 const connection = required<HTMLDialogElement>('#connection')
 const endpoint = required<HTMLInputElement>('#api-url')
+const roomEndpoint = required<HTMLInputElement>('#party-url')
 const settingsError = required('#config-error')
 function settings() {
   endpoint.value = api.apiBase
+  roomEndpoint.value = api.partyOverride
+  roomEndpoint.placeholder = api.partyDefault
   settingsError.hidden = true
   connection.showModal()
   endpoint.select()
@@ -56,7 +64,7 @@ required('#configure').addEventListener('click',settings)
 required('#cancel-settings').addEventListener('click',() => connection.close())
 required('form',connection).addEventListener('submit',e => {
   e.preventDefault()
-  try { api.setBase(endpoint.value); location.reload() }
+  try { api.setBase(endpoint.value,roomEndpoint.value); location.reload() }
   catch {
     settingsError.textContent = 'Check the HTTP or HTTPS address and allow local storage.'
     settingsError.hidden = false
@@ -141,7 +149,7 @@ function loadPage(more = false, debounce = false) {
       listState = 'error'
     }
     render(more)
-    if (playFirst && !player && !details.open && !connection.open) browse.querySelector<HTMLButtonElement>('.tile-play')?.click()
+    if (playFirst && !player && !details.open && !connection.open && !room.dialog.open) browse.querySelector<HTMLButtonElement>('.tile-play')?.click()
     playFirst = false
   }
   if (debounce) searchTimer = window.setTimeout(fetchPage,220)
@@ -180,7 +188,7 @@ function render(keep = false) {
   const titles = [...local,...known.values()]
   const isHome = page === 'home' && !term
   header.classList.toggle('flat', !isHome || !feature)
-  document.title = term ? 'Search · Vesper' : isHome ? 'Vesper' : names[page] + ' · Vesper'
+  if (!player) document.title = term ? 'Search · Vesper' : isHome ? 'Vesper' : names[page] + ' · Vesper'
   header.querySelectorAll<HTMLButtonElement>('nav button').forEach(button => {
     if (!term && button.dataset.page === page) button.setAttribute('aria-current','page')
     else button.removeAttribute('aria-current')
@@ -245,6 +253,10 @@ function dismiss() {
   const action = opener?.dataset?.action
   player?.destroy()
   player = undefined
+  if (wasPlaying) {
+    if (party.host) party.clearTitle()
+    else if (party.guest && party.clock.media) party.leave()
+  }
   details.close()
   details.innerHTML = ''
   if (wasPlaying) render(true)
@@ -256,15 +268,45 @@ function dismiss() {
   opener?.focus({preventScroll:true})
   opener = null
 }
-function start(t: Title, ep?: Episode, restart = false) {
+function start(t: Title, ep?: Episode, restart = false, followRoom = false) {
+  if (party.code && (t.local || party.guest && !followRoom)) { room.show(); return }
   rememberOverlay()
   active = t
   infoRequest.abort()
   details.close()
   details.innerHTML = ''
-  if (!player) player = new Player(screen, closeOverlay, () => files.click())
-  player.open(t, ep ?? resumeEpisode(t), restart)
+  if (!player) player = new Player(screen,closeOverlay,() => files.click(),party,room)
+  player.open(t,ep ?? resumeEpisode(t),restart,followRoom)
 }
+
+party.onchange = event => {
+  const entering = event === 'joined' || event === 'restored'
+  const { media } = party.clock
+  if ((entering || event === 'state') && (party.guest || event === 'restored')) {
+    if (media) {
+      if (!player?.matches(media)) {
+        room.dialog.close()
+        connection.close()
+        const t = known.get(media.type + ':' + media.id) ?? canonical({
+          type:media.type, id:media.id, title:'Watch party', genre:'', summary:'',
+        })
+        const ep = media.type === 'tv' ? episodeAt(t,media.season!,media.episode!) : undefined
+        start(t,ep,true,true)
+      } else if (entering) room.dialog.close()
+    } else if (player || entering) {
+      if (player) {
+        dismiss()
+        if (history.state?.overlay) history.back()
+      }
+      room.show()
+    }
+  }
+  player?.partyChanged(event)
+  room.update(event)
+  if (event === 'ended' && !player && !room.dialog.open) notify(party.message)
+  if (entering && room.dialog.open) required('#party-return').focus({preventScroll:true})
+}
+
 function info(t: Title) {
   rememberOverlay()
   active = t
@@ -375,15 +417,26 @@ header.addEventListener('focusout', () => {
     if (!query.value && !search.contains(document.activeElement)) showSearch(false)
   })
 })
+const invite = location.hash.startsWith('#party=') ? location.hash.slice(7) : undefined
+if (invite !== undefined || party.canResume) required('#enter span').textContent = invite !== undefined ? 'Join watch party' : 'Rejoin party'
 const enter = entrance(() => {
   hasEntered = true
+  if (invite !== undefined || party.canResume) {
+    room.show()
+    if (invite !== undefined) {
+      history.replaceState({page},'', '#' + page)
+      room.join(invite)
+    } else party.restore()
+    return
+  }
   if (document.activeElement === document.body) browse.querySelector<HTMLButtonElement>('.primary')?.focus({preventScroll:true})
 })
 document.addEventListener('keydown', event => {
-  if (!hasEntered || event.defaultPrevented || connection.open) return
+  if (!hasEntered || event.defaultPrevented || connection.open || room.dialog.open) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
     event.preventDefault()
-    files.click()
+    if (party.code) room.show()
+    else files.click()
     return
   }
   if (player || details.open) return
@@ -408,6 +461,7 @@ document.addEventListener('keydown', event => {
 
 window.addEventListener('scroll', () => header.classList.toggle('scrolled', scrollY > 22), {passive:true})
 window.addEventListener('popstate', () => {
+  if (room.dialog.open && !(party.guest && !party.clock.media && !player)) room.dialog.close()
   if (player || details.open) {
     dismiss()
     if (history.state?.page !== page) history.replaceState({page},'', '#' + page)
@@ -431,6 +485,7 @@ function loadLocal(chosen: File[]) {
     else notify('Open a video first, or select the video and subtitles together.')
     return
   }
+  if (party.code) { room.show(); return }
   const { first, added, count } = importFiles(chosen, local)
   if (!first) { notify('Choose a video file to play.'); return }
   if (!player && !details.open) navigate('home')

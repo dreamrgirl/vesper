@@ -24,10 +24,24 @@ function configuredBase() {
 }
 export const apiBase = configuredBase()
 
-export function setBase(value: string) {
+// A PC can resolve video locally while its party uses the web service.
+export const partyDefault = import.meta.env?.VITE_PARTY_BASE_URL || import.meta.env?.VITE_API_BASE_URL || apiBase
+export const partyOverride = read('partyBase','')
+function partyEndpoint() {
+  for (const value of [partyOverride,partyDefault]) {
+    if (value) try { return normalizeBase(value) } catch { /* Use the next endpoint. */ }
+  }
+  return apiBase
+}
+export const partyBase = partyEndpoint()
+
+export function setBase(value: string, partyValue = '') {
   const base = value.trim() ? normalizeBase(value) : ''
+  const party = partyValue.trim() ? normalizeBase(partyValue) : ''
   save('apiBase', base)
-  if (read<string | null>('apiBase',null) !== base) throw Error('This browser blocked local settings.')
+  save('partyBase', party)
+  if (read<string | null>('apiBase',null) !== base || read<string | null>('partyBase',null) !== party)
+    throw Error('This browser blocked local settings.')
 }
 
 // A file:// build and the embedded WebView have different origins from the API.
@@ -184,7 +198,7 @@ export function resolution(data: Json): Resolution {
     const height = positive(s.height) || positive(string(s.quality).match(/^(\d+)p?$/i)?.[1])
     const server = string(s.server) || providerName || 'Server ' + (streams.length+1)
     streams.push({
-      kind, play_url, key: string(s.key) || [providerName, server, s.language, height, kind,play_url].join('|'),
+      kind, play_url, key: string(s.key) || [providerName, server, s.language, kind,play_url].join('|'),
       server, providerName, height, language:string(s.language) || string(s.language_code) || 'Unknown language',
       language_code:string(s.language_code), original:typeof s.original === 'boolean' ? s.original : null,
     })
@@ -238,7 +252,8 @@ export async function fetchCaption(caption: Caption, signal: AbortSignal) {
 // Closing the player cancels the timer as well as any outstanding HTTP request.
 export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, signal: AbortSignal) {
   const params = mediaQuery(t,ep)
-  const first = resolution(await json('resolve',params,signal))
+  const data = await json('resolve',params,signal)
+  const first = resolution(data)
   yield first
   if (!first.partial) return
   signal.throwIfAborted()
@@ -247,5 +262,8 @@ export async function* resolveStreams(t: RemoteTitle, ep: Episode | undefined, s
     function stop() { clearTimeout(timer); reject(signal.reason) }
     signal.addEventListener('abort',stop,{once:true})
   })
-  yield resolution(await json('resolve',params,signal))
+  // Older backends expect an identical retry. The shared resolver can keep
+  // this one follow-up open until the outstanding providers have finished.
+  const followup = data.wait_for_providers === true ? {...params,complete:1} : params
+  yield resolution(await json('resolve',followup,signal))
 }

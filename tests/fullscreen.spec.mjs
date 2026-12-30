@@ -41,6 +41,26 @@ test.beforeEach(async ({page,server}) => {
   })
 })
 
+test('a phone can open and close a watch party inside fullscreen', async ({page,server}) => {
+  await open(page)
+  await button(page,'full').tap()
+  await expect.poll(() => pageFull(page)).toBe(true)
+  await page.setViewportSize(landscape)
+  await button(page,'party').tap()
+  await page.locator('#party-create').tap()
+  await expect(page.locator('#party-members')).toContainText('Host (you)')
+  await expect.poll(() => pageFull(page)).toBe(true)
+  await page.locator('#party-return').tap()
+  await expect(page.locator('#party')).toBeHidden()
+  await expect(button(page,'party')).toHaveAttribute('data-count','1')
+  await button(page,'party').tap()
+  await page.locator('#party-leave').tap()
+  await expect.poll(()=>server.parties.stats().rooms).toBe(0)
+  await expect.poll(() => pageFull(page)).toBe(true)
+  await button(page,'full').tap()
+  await expect.poll(() => pageFull(page)).toBe(false)
+})
+
 test('phone fullscreen keeps playback and controls, unlocks on exit and on close', async ({page}) => {
   await open(page)
   await video(page).evaluate(v => { v.currentTime = 8 })

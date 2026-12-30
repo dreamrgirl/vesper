@@ -1,4 +1,8 @@
 const icons = {
+  people: '<circle cx="9" cy="7.5" r="3.7"/><path d="M1.8 20v-1.2c0-3 3.2-5 7.2-5s7.2 2 7.2 5V20M15.6 4.1a3.6 3.6 0 0 1 0 6.9m2.3 3.3c2.5.6 4.3 2.1 4.3 4.5V20"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/>',
+  link: '<path d="m9 15 6-6M8.1 10.2l-3.6 3.6a4 4 0 0 0 5.7 5.7l3.6-3.6m-3.6-7.8 3.6-3.6a4 4 0 0 1 5.7 5.7l-3.6 3.6"/>',
+  share: '<path d="M12 15V2m-5 5 5-5 5 5M7 10H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2"/>',
   play: '<path fill="currentColor" stroke="none" d="M5 3.25a1.5 1.5 0 0 1 2.27-1.28l14.1 8.74a1.52 1.52 0 0 1 0 2.58l-14.1 8.74A1.5 1.5 0 0 1 5 20.75Z"/>',
   pause: '<path fill="currentColor" stroke="none" d="M4 2h6v20H4zm10 0h6v20h-6z"/>',
   search: '<circle cx="10.5" cy="10.5" r="7.65"/><path d="m16.2 16.2 5.5 5.5"/>',

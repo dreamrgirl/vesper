@@ -109,6 +109,37 @@ test('a height offered by a different server changes source without restarting p
   await expect.poll(async()=>(await timeline(page)).at).toBeGreaterThan(at)
 })
 
+test('adaptive playback starts with the smallest HLS segment and enriches a source in place',async({page,server})=>{
+  const first={...sources[0],key:undefined,height:undefined}
+  server.config.resolve=n=>n===1 ? {streams:[first],partial:true,wait_for_providers:true}
+    : {streams:[{...first,height:360},sources[2]],partial:false,captions:tracks}
+  await start(page)
+  await ready(page)
+  const segment=server.calls.find(c=>c.path.endsWith('.ts'))
+  expect(segment?.path).toBe('/media/s1_000.ts')
+  await expect.poll(()=>requests(server,'/api/resolve').length).toBe(2)
+  expect(requests(server,'/api/resolve')[1].query.complete).toBe('1')
+  await open(page,'audio')
+  await expect(page.locator('#options .choice button')).toHaveCount(2)
+  expect(requests(server,'/media/master.m3u8')).toHaveLength(1)
+})
+
+test('a stalled startup switches to a working server in the same language',async({page,server})=>{
+  const blocked={...sources[2],key:'blocked',play_url:'/media/blocked.mp4'}
+  server.config.resolve=()=>({streams:[blocked,sources[3],sources[2]],captions:tracks})
+  const stalled=Promise.withResolvers()
+  await page.route('**/media/blocked.mp4',async route=>{
+    await stalled.promise
+    await route.abort().catch(()=>{})
+  })
+  try {
+    await start(page)
+    await ready(page)
+    expect(requests(server,'/media/secondary.mp4').length).toBeGreaterThan(0)
+    expect(requests(server,'/media/video.mp4')).toHaveLength(0)
+  } finally {stalled.resolve()}
+})
+
 test('one partial retry after 1500 ms expands menus without interrupting playback or issuing another retry',async({page,server})=>{
   server.config.resolve=n=>({streams:n===1?[sources[2]]:[sources[2],sources[0]],captions:n===1?[]:tracks,partial:true})
   await start(page)

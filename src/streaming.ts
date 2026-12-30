@@ -170,6 +170,28 @@ export class StreamingSession {
       this.detach()
       this.tryAnother()
     })
+    // Leave ordinary bitrate changes to the engine. Only abandon a stalled
+    // server if there is an untried copy in the same audio language.
+    let stalled = 0
+    const clearStall = () => { clearTimeout(stalled); stalled = 0 }
+    const watchStall = () => {
+      if (stalled) return
+      const at = v.currentTime
+      stalled = window.setTimeout(() => {
+        stalled = 0
+        if (signal.aborted || v.ended || v.readyState >= 3 ||
+            (this.state === 'ready' ? v.paused : !this.playWhenReady)) return
+        if (Math.abs(v.currentTime - at) < .1 &&
+            this.streams.some(s => !this.attempted.has(s.key) && language(s) === language(this.current))) fail()
+        else watchStall()
+      },8000)
+    }
+    signal.addEventListener('abort',clearStall,{once:true})
+    v.addEventListener('waiting',watchStall,{signal})
+    v.addEventListener('stalled',watchStall,{signal})
+    v.addEventListener('playing',clearStall,{signal})
+    v.addEventListener('canplay',clearStall,{signal})
+    watchStall()
     this.events.loading()
     this.events.changed()
     this.timer = window.setTimeout(fail,25000)
@@ -205,7 +227,10 @@ export class StreamingSession {
       return
     }
     const hls = new Hls({
-      startPosition:this.at || -1, backBufferLength:30, maxBufferLength:30,
+      // Start with a real playable segment at the lowest level, then let ABR
+      // ramp up using measured throughput. Never download a throwaway probe.
+      startPosition:this.at || -1, startLevel:0, testBandwidth:false,
+      backBufferLength:30, maxBufferLength:30, maxMaxBufferLength:45, maxBufferSize:24 * 1024 * 1024,
       enableWebVTT:false, enableIMSC1:false, enableCEA708Captions:false,
       renderTextTracksNatively:false,
     })
@@ -239,7 +264,10 @@ export class StreamingSession {
         }
       },
     }
-    dash.updateSettings({ streaming:{text:{defaultEnabled:false}}, debug:{logLevel:0} })
+    dash.updateSettings({ streaming:{
+      text:{defaultEnabled:false}, abr:{initialBitrate:{video:1000}},
+      buffer:{initialBufferLevel:1.5,bufferTimeAtTopQuality:30,bufferTimeAtTopQualityLongForm:45},
+    }, debug:{logLevel:0} })
     dash.on(MediaPlayer.events.ERROR,fail)
     dash.on(MediaPlayer.events.STREAM_INITIALIZED,() => {
       if (!signal.aborted) this.variants(dash.getRepresentationsByType('video').map(v => v.height))
