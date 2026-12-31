@@ -608,9 +608,18 @@ export class Player {
     this.host.addEventListener('pointerdown', e => {
       this.sound.resume()
       this.keyboard = false
-      if (e.pointerType !== 'mouse') this.lastTouch = Date.now()
+      if (e.pointerType !== 'mouse') {
+        this.hover = false
+        this.lastTouch = Date.now()
+      }
     }, {signal})
-    this.host.addEventListener('pointerleave', () => { this.hover = false; this.wake() }, {signal})
+    this.host.addEventListener('pointerleave', e => {
+      // Lifting a finger fires pointerleave before click. Waking here would
+      // make the same tap hide the controls it was meant to reveal.
+      if (e.pointerType !== 'mouse') return
+      this.hover = false
+      this.wake()
+    }, {signal})
     this.host.addEventListener('dblclick', e => {
       if ((e.target as Element).closest('.picture') && Date.now() - this.lastTouch > 700) void this.fullscreen()
     }, {signal})

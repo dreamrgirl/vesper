@@ -41,6 +41,30 @@ test.beforeEach(async ({page,server}) => {
   })
 })
 
+for (const [name,size] of [['phone',portrait],['tablet',{width:1180,height:820}]]) {
+  test(name+' can bring back faded controls with one tap and pause the video',async({page})=>{
+    await page.setViewportSize(size)
+    await page.goto(app)
+    await page.locator('#enter').tap()
+    await page.locator('.feature .primary').tap()
+    const player=page.locator('#player')
+    const tapPicture=()=>page.touchscreen.tap(size.width*.35,size.height*.36)
+    await expect(player).toHaveClass(/quiet/,{timeout:12000})
+    await tapPicture()
+    await expect(player).not.toHaveClass(/quiet/,{timeout:1500})
+    expect(await video(page).evaluate(v=>v.paused)).toBe(false)
+    await button(page,'dialogue').tap()
+    await expect(page.locator('#options legend')).toHaveText('Dialogue booster')
+    await button(page,'dialogue').tap()
+    await tapPicture()
+    await expect(player).toHaveClass(/quiet/)
+    await tapPicture()
+    await expect(player).not.toHaveClass(/quiet/,{timeout:1500})
+    await button(page,'toggle').tap()
+    await expect.poll(()=>video(page).evaluate(v=>v.paused)).toBe(true)
+  })
+}
+
 test('a phone can open and close a watch party inside fullscreen', async ({page,server}) => {
   await open(page)
   await button(page,'full').tap()
