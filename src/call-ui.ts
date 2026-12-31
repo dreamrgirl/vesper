@@ -3,6 +3,7 @@ import type { Party, PartyEvent } from './party.ts'
 import { icon, type Icon } from './icons.ts'
 import { clamp, read, required, save } from './utils.ts'
 import { callPosition } from './call-position.ts'
+import { cameraPin } from './call-pin.ts'
 
 const button = (action: string, label: string, glyph?: Icon, text = '') =>
   '<button type="button" data-call="'+action+'" aria-label="'+label+'" title="'+label+'">'+
@@ -34,6 +35,7 @@ const template = `
       <strong>Microphone</strong>
       ${button('hold','Push to talk','micOff','Push to talk')}
       ${button('open','Full mic','mic','Full mic')}
+      ${button('pin','Pin above movie','pin','Pin above movie')}
       ${button('settings','Call settings','sliders','Camera appearance')}
       ${button('tuck','Hide at edge','tuck','Hide at edge')}
       ${button('leave','Leave call','callEnd','Leave call')}
@@ -113,11 +115,12 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
     moving?.cancel()
     show()
   })
+  const pin = cameraPin(player,dock,views,control('pin'))
 
   function style() {
     dock.dataset.side = side
-    dock.dataset.frame = frame
-    dock.style.setProperty('--camera-opacity',String(opacity.valueAsNumber / 100))
+    views.dataset.frame = frame
+    views.style.setProperty('--camera-opacity',String(opacity.valueAsNumber / 100))
     find('output').textContent = opacity.value + '%'
     for (const value of ['left','right','dark','clear','light'])
       control(value).setAttribute('aria-pressed',String(side === value || frame === value))
@@ -150,12 +153,13 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
     }
     views.hidden = !faces.size
     views.classList.toggle('group',faces.size > 2)
+    pin.update(call.active)
   }
 
   function render() {
     dock.hidden = !party.code || !party.calls
     if (dock.hidden) {
-      if (faces.size) previews()
+      previews()
       show()
       return
     }
@@ -210,6 +214,7 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
     const stage = player.open ? player.querySelector<HTMLElement>('.player-stage') : null
     const target = room.open ? slot : stage || (details.open ? details : document.body)
     if (!party.code || !party.calls) {
+      pin.update(false)
       if (dock.isConnected) dock.remove()
       release()
       show()
@@ -259,6 +264,7 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
     }
     if (action === 'expand') position.expand()
     else if (action === 'tuck') position.tuck()
+    else if (action === 'pin') pin.toggle()
     else if (action === 'return') returnToFilm()
     else if (action === 'with-mic' || action === 'listen') call.join(action === 'with-mic')
     else if (action === 'leave') call.leave()

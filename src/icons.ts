@@ -7,6 +7,7 @@ const icons = {
   holdMic: '<rect x="4" y="2" width="5.5" height="11" rx="2.75"/><path d="M1.5 9v1.5a5.25 5.25 0 0 0 10.5 0V9M6.75 16v4M4.5 20h4.2"/><path d="m15.5 22-3.6-5a1.2 1.2 0 0 1 1.8-1.5l1.8 1.6V9.5a1.3 1.3 0 0 1 2.6 0v4.1l3.2 1.1c1 .3 1.3 1 1.2 2L22 22Z" fill="none" stroke-width="1.6"/>',
   sliders: '<path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h2m4 0h12"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="7" cy="18" r="2"/>',
   tuck: '<path d="M20 4v16M3 12h12m-5-5 5 5-5 5"/>',
+  pin: '<path d="m14 3 7 7-3 1-4 4v4l-9-9h4l4-4 1-3ZM9.5 14.5 3 21"/>',
   dialogue: '<path d="M4 16.5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5.5 4V16.5z"/><path d="M6.5 9v2m3.7-4v6m3.6-5v4m3.7-3v2"/>',
   volume: '<path d="M2 9h4l5.5-4.5v15L6 15H2zM15 12h7m-3.5-3.5v7"/>',
   people: '<circle cx="9" cy="7.5" r="3.7"/><path d="M1.8 20v-1.2c0-3 3.2-5 7.2-5s7.2 2 7.2 5V20M15.6 4.1a3.6 3.6 0 0 1 0 6.9m2.3 3.3c2.5.6 4.3 2.1 4.3 4.5V20"/>',

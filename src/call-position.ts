@@ -7,6 +7,7 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
   const motion = matchMedia('(prefers-reduced-motion: no-preference)')
   let location: {x:number, y:number} | undefined
   let tucked: 'right'|'left'|undefined
+  let restoreDefault = false
   let gesture: {id:number, x:number, y:number, rect:DOMRect, rotated:boolean, moved:boolean, source:HTMLElement} | undefined
   let idle = 0, ignoreClick = 0
   let snap: Animation | undefined
@@ -104,6 +105,9 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
     const before = bounds()
     const view = viewport()
     closeMenu()
+    // Hiding the default controls from the menu isn't a drag. Restore their
+    // responsive anchor so a rotation doesn't leave them over Fit or Back.
+    restoreDefault = !side && !location
     tucked = side ?? (before.left + before.width/2 < view.width/2 ? 'left' : 'right')
     location = {x:tucked === 'left' ? 0 : 1,y:clamp((before.top + before.height/2) / view.height,0,1)}
     settle(before)
@@ -113,6 +117,13 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
     if (!tucked || !available()) return
     const before = bounds()
     tucked = undefined
+    if (restoreDefault) {
+      location = undefined
+      snap?.cancel()
+      layout()
+      activity()
+      return
+    }
     settle(before)
   }
 

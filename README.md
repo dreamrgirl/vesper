@@ -63,6 +63,8 @@ Use **Join call** in the room, on the homepage or in the player. Choose **Listen
 
 Drag the camera button or a video bubble to move the controls. Slide them to either edge to tuck them away, then hover over or tap the arrow to reopen. The controls fade after ten seconds. Tucking them away keeps the call running. Guests in a call can browse and use **Back to video** to catch up.
 
+While watching with a camera on, open the arrow beside the mic and choose **Pin above movie** or **Pin beside movie**. Vesper fits the cameras into the available black bars and shifts the picture only as far as needed to keep the entire frame at the same size. On a wide screen, use **Camera appearance → Corner** to choose the left or right side. The cameras resize as you rotate. If there is too little space or you select **Fill**, the bubbles return until pinning fits again. **Unpin cameras** restores the floating layout. This choice lasts for your call and only affects your screen.
+
 Calls prefer direct WebRTC connections. Only share invites with people you trust. For networks that block direct calls, the party server supports [Turnix, Cloudflare TURN or self-hosted coturn](docs/watch-party-calls.md#network-configuration). See [call controls, hosting and performance](docs/watch-party-calls.md).
 
 ## Watch and switch
