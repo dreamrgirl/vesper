@@ -171,6 +171,15 @@ test('live voice, camera, push-to-talk and active video survive home and player 
     await ctl(tablet,'return').tap()
     await expect.poll(()=>film(tablet).evaluate(v=>v.currentTime)).toBeGreaterThan(17)
     expect(await connections(tablet)).toEqual(['connected'])
+    await host.keyboard.press('n')
+    for (const p of pair) {
+      await expect(p.locator('.now-playing')).toContainText('S1:E2')
+      await expect.poll(()=>film(p).evaluate(v=>v.currentTime)).toBeGreaterThan(.25)
+      await expect(faces(p)).toHaveCount(2)
+      expect(await p.evaluate(()=>window.originalPreview===document.querySelector('#player .call-face.local video'))).toBe(true)
+      await expect.poll(()=>faces(p).locator('video').evaluateAll(videos=>videos.every(v=>!v.paused))).toBe(true)
+      expect(await connections(p)).toEqual(['connected'])
+    }
     await host.mouse.move(200,150)
     await button(host,'back').click()
     for(const p of pair){
@@ -380,6 +389,62 @@ test('the two call buttons move, fade, tuck and restore by mouse or touch withou
     await expect(host.locator('.call-controls')).toHaveCSS('opacity','1')
     await expect.poll(()=>connections(phone)).toEqual(['connected'])
   } finally { await close() }
+})
+
+test('a phone with fullscreen blocked can drag and tuck the call in the rotated player',async({browser})=>{
+  const {host,code,add,close}=await group(browser)
+  try {
+    const phone=await add({isMobile:true,hasTouch:true,viewport:{width:390,height:844}},code)
+    await phone.evaluate(()=>{
+      Element.prototype.requestFullscreen=()=>Promise.reject(new Error('Fullscreen disallowed'))
+    })
+    await joinCall(phone,false)
+    await phone.locator('#party-return').tap()
+    await back(host)
+    await play(host)
+    await expect.poll(()=>film(phone).evaluate(v=>v.currentTime)).toBeGreaterThan(.25)
+    await button(phone,'full').tap()
+    await expect(phone.locator('#player')).toHaveClass(/sideways/)
+    const dock=phone.locator('.call-dock')
+    const input=await phone.context().newCDPSession(phone)
+    const camera=ctl(phone,'camera')
+    const drag=async(x,y)=>{
+      const r=await camera.boundingBox()
+      const start={x:r.x+r.width/2,y:r.y+r.height/2}
+      await input.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[start]})
+      await input.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y}]})
+      await input.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    }
+    const inside=locator=>locator.evaluate(el=>{
+      const r=el.getBoundingClientRect()
+      return r.left>=-.5 && r.top>=-.5 && r.bottom<=innerHeight+.5 && r.right<=innerWidth+.5
+    })
+    await drag(205,345)
+    await expect.poll(()=>camera.evaluate(el=>{
+      const r=el.getBoundingClientRect()
+      return Math.hypot(r.x+r.width/2-205,r.y+r.height/2-345)
+    })).toBeLessThan(4)
+    await ctl(phone,'modes').tap()
+    await expect(ctl(phone,'tuck')).toBeVisible()
+    expect(await inside(phone.locator('.call-panel'))).toBe(true)
+    await snapshot(phone,'rotated-menu')
+    await ctl(phone,'close').tap()
+    for(const [y,side] of [[3,'left'],[842,'right']]){
+      await drag(206,y)
+      await expect(dock).toHaveAttribute('data-tucked',side)
+      await ctl(phone,'expand').tap()
+      await expect(camera).toBeVisible()
+      expect(await inside(dock)).toBe(true)
+    }
+    await phone.setViewportSize({width:844,height:390})
+    await expect(phone.locator('#player')).not.toHaveClass(/sideways/)
+    await expect.poll(()=>inside(dock)).toBe(true)
+    await phone.setViewportSize({width:390,height:844})
+    await expect(phone.locator('#player')).toHaveClass(/sideways/)
+    await expect.poll(()=>inside(dock)).toBe(true)
+    expect(await phone.evaluate(()=>window.captures.length)).toBe(0)
+    expect(await film(phone).evaluate(v=>v.paused)).toBe(false)
+  } finally {await close()}
 })
 
 test('three callers, an observer, a socket reconnect and a reload keep permission boundaries',async({browser})=>{

@@ -190,8 +190,15 @@
   --bubble:clamp(58px,6vw,90px);
 }
 #player .call-dock[data-side="left"]:not(.placed) { right:auto; left:var(--left) }
+#player .call-dock:has(.call-panel:not([hidden])) { z-index:10 }
 #player .call-controls { order:-1 }
-#player.quiet .call-dock:not(.placed) { transform:translateY(calc(-1 * (var(--top) + var(--control)) + env(safe-area-inset-top))) }
+#player.sideways .call-dock {
+  --safe-top:env(safe-area-inset-right,0px);
+  --safe-left:env(safe-area-inset-top,0px);
+  --safe-right:env(safe-area-inset-bottom,0px);
+  --safe-bottom:env(safe-area-inset-left,0px);
+}
+#player.quiet .call-dock:not(.placed) { transform:translateY(calc(-1 * (var(--top) + var(--control)) + var(--safe-top))) }
 #player.quiet .call-dock:not(.joined):has(.call-panel[hidden]) { visibility:hidden; opacity:0 }
 #player:has(#options:not([hidden])) .call-dock[data-side="right"] { visibility:hidden }
 @media (hover:hover) and (pointer:fine) {

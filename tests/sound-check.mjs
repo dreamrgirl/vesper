@@ -41,6 +41,10 @@ export async function checkBoost(page,site) {
   await ready(page)
   await expect.poll(()=>current(page)).toBeGreaterThan(.2)
   expect(await contexts(page)).toEqual([])
+  // On a busy machine the controls may have faded by the time playback is ready.
+  // Reveal them with the same pointer movement a viewer makes before clicking.
+  await page.mouse.move(80,90)
+  await expect(page.locator('#player')).not.toHaveClass(/quiet/)
   await button(page,'dialogue').click()
   await expect(mode(page,'dialogue','off')).toBeChecked()
   await mode(page,'dialogue').check()

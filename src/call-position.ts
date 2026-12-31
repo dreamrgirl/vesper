@@ -7,10 +7,19 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
   const motion = matchMedia('(prefers-reduced-motion: no-preference)')
   let location: {x:number, y:number} | undefined
   let tucked: 'right'|'left'|undefined
-  let gesture: {id:number, x:number, y:number, rect:DOMRect, moved:boolean, source:HTMLElement} | undefined
+  let gesture: {id:number, x:number, y:number, rect:DOMRect, rotated:boolean, moved:boolean, source:HTMLElement} | undefined
   let idle = 0, ignoreClick = 0
   let snap: Animation | undefined
   const available = () => dock.isConnected && !dock.hidden && !room.open && dock.classList.contains('joined')
+
+  // In a portrait-only webview the player, including this dock, is rotated
+  // clockwise. Convert screen measurements back to the player's axes.
+  const sideways = () => !!dock.closest('#player.sideways')
+  const viewport = () => sideways() ? {width:innerHeight,height:innerWidth} : {width:innerWidth,height:innerHeight}
+  function bounds() {
+    const r = dock.getBoundingClientRect()
+    return sideways() ? new DOMRect(r.top,innerWidth-r.right,r.height,r.width) : r
+  }
 
   function activity() {
     clearTimeout(idle)
@@ -22,11 +31,12 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
   }
 
   function limits() {
+    const view = viewport()
     const style = getComputedStyle(dock)
     const inset = (key: string) => parseFloat(style.getPropertyValue('--safe-'+key)) || 0
     const left = 6 + inset('left'), top = 6 + inset('top')
-    const right = Math.max(left,innerWidth - dock.offsetWidth - 6 - inset('right'))
-    const bottom = Math.max(top,innerHeight - dock.offsetHeight - 6 - inset('bottom'))
+    const right = Math.max(left,view.width - dock.offsetWidth - 6 - inset('right'))
+    const bottom = Math.max(top,view.height - dock.offsetHeight - 6 - inset('bottom'))
     return {left,top,right,bottom}
   }
 
@@ -37,16 +47,17 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
   function menu() {
     if (panel.hidden) return
     if (room.open) { panel.removeAttribute('style'); return }
-    const rect = dock.getBoundingClientRect()
-    const above = rect.top - 14, below = innerHeight - rect.bottom - 14
-    const left = rect.left, right = innerWidth - rect.right
+    const rect = bounds()
+    const view = viewport()
+    const above = rect.top - 14, below = view.height - rect.bottom - 14
+    const left = rect.left, right = view.width - rect.right
     const width = panel.offsetWidth
     const beside = Math.max(above,below) < 220 && Math.max(left,right) > width + 20
     const x = beside ? (right > left ? rect.width + 8 : -width - 8) :
-      clamp(rect.right - width,10,Math.max(10,innerWidth - width - 10)) - rect.left
+      clamp(rect.right - width,10,Math.max(10,view.width - width - 10)) - rect.left
     const up = above > below && below < 310
-    panel.style.maxHeight = Math.max(110,beside ? innerHeight - 20 : up ? above : below)+'px'
-    const y = beside ? clamp(rect.top,10,Math.max(10,innerHeight - panel.offsetHeight - 10)) - rect.top :
+    panel.style.maxHeight = Math.max(110,beside ? view.height - 20 : up ? above : below)+'px'
+    const y = beside ? clamp(rect.top,10,Math.max(10,view.height - panel.offsetHeight - 10)) - rect.top :
       up ? -panel.offsetHeight - 8 : rect.height + 8
     panel.style.left = x+'px'
     panel.style.top = y+'px'
@@ -77,7 +88,7 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
   function settle(before: DOMRect) {
     snap?.cancel()
     layout()
-    const after = dock.getBoundingClientRect()
+    const after = bounds()
     if (motion.matches && (before.width !== after.width || before.height !== after.height ||
         Math.abs(before.left-after.left) > 1 || Math.abs(before.top-after.top) > 1)) {
       const from = 'translate3d(' + (before.left + (before.width-after.width)/2) + 'px,' +
@@ -90,16 +101,17 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
 
   function tuck(side?: 'left'|'right') {
     if (!available()) return
-    const before = dock.getBoundingClientRect()
+    const before = bounds()
+    const view = viewport()
     closeMenu()
-    tucked = side ?? (before.left + before.width/2 < innerWidth/2 ? 'left' : 'right')
-    location = {x:tucked === 'left' ? 0 : 1,y:clamp((before.top + before.height/2) / innerHeight,0,1)}
+    tucked = side ?? (before.left + before.width/2 < view.width/2 ? 'left' : 'right')
+    location = {x:tucked === 'left' ? 0 : 1,y:clamp((before.top + before.height/2) / view.height,0,1)}
     settle(before)
   }
 
   function expand() {
     if (!tucked || !available()) return
-    const before = dock.getBoundingClientRect()
+    const before = bounds()
     tucked = undefined
     settle(before)
   }
@@ -111,7 +123,7 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
     if (!available() || tucked || gesture || !e.isPrimary || e.button || !panel.hidden ||
         !element.closest('.call-cameras,[data-call="camera"],[data-call="modes"]')) return
     const source = element.closest<HTMLElement>('button,.call-cameras')!
-    gesture = {id:e.pointerId,x:e.clientX,y:e.clientY,rect:dock.getBoundingClientRect(),moved:false,source}
+    gesture = {id:e.pointerId,x:e.clientX,y:e.clientY,rect:bounds(),rotated:sideways(),moved:false,source}
     source.setPointerCapture(e.pointerId)
   })
   dock.addEventListener('pointermove',e => {
@@ -124,7 +136,7 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
       closeMenu()
       dock.classList.add('placed','dragging')
     }
-    translate(gesture.rect.left + dx,gesture.rect.top + dy)
+    translate(gesture.rect.left + (gesture.rotated ? dy : dx),gesture.rect.top + (gesture.rotated ? -dx : dy))
   })
 
   function finish(e?: PointerEvent) {
@@ -145,10 +157,12 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
       return
     }
     ignoreClick = performance.now() + 400
-    const rect = dock.getBoundingClientRect()
+    const rect = bounds()
     if (e?.type === 'pointerup') {
-      if (e.clientX < 16 || rect.left < -20) { tuck('left'); return }
-      if (e.clientX > innerWidth - 16 || rect.right > innerWidth + 20) { tuck('right'); return }
+      const at = sideways() ? e.clientY : e.clientX
+      const {width} = viewport()
+      if (at < 16 || rect.left < -20) { tuck('left'); return }
+      if (at > width - 16 || rect.right > width + 20) { tuck('right'); return }
     }
     const {left,right,top,bottom} = limits()
     location = {x:clamp((rect.left-left)/Math.max(1,right-left),0,1),
@@ -182,5 +196,15 @@ export function callPosition(dock: HTMLElement, panel: HTMLElement, room: HTMLDi
   })
   window.addEventListener('resize',layout)
   new ResizeObserver(() => { if (dock.isConnected) layout() }).observe(dock)
+  // Turning the phone can replace inline rotation with physical landscape
+  // while the player keeps exactly the same size. Its axes still change.
+  const player = required('#player')
+  let rotated = false
+  new MutationObserver(() => {
+    const next = player.classList.contains('sideways')
+    if (next === rotated) return
+    rotated = next
+    if (player.contains(dock)) layout()
+  }).observe(player,{attributes:true,attributeFilter:['class']})
   return { get placed() { return !!location && available() }, reset, layout, menu, tuck, expand, activity }
 }

@@ -226,12 +226,18 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
       position.layout()
       position.activity()
       if (motion.matches && call.active && before?.width && !dock.hidden && !position.placed) {
-        const after = dock.getBoundingClientRect()
-        const dx = before.right - after.right, dy = before.top - after.top
-        const local = Math.hypot(dx,dy) <= 140
-        const from = local ? 'translate('+dx+'px,'+dy+'px)' : 'translateY(6px) scale(.97)'
         const easing = getComputedStyle(dock).getPropertyValue('--ease-out').trim()
-        moving = dock.animate([{transform:from,opacity:local ? 1 : .4},{transform:'none',opacity:1}],{duration:200,easing})
+        // Fading or scaling a group of live videos can stall the compositor
+        // just as the film starts. Keep the camera surfaces at full opacity.
+        if (faces.size) {
+          moving = dock.animate([{transform:'translateY(6px)'},{transform:'none'}],{duration:200,easing})
+        } else {
+          const after = dock.getBoundingClientRect()
+          const dx = before.right - after.right, dy = before.top - after.top
+          const local = Math.hypot(dx,dy) <= 140
+          const from = local ? 'translate('+dx+'px,'+dy+'px)' : 'translateY(6px) scale(.97)'
+          moving = dock.animate([{transform:from,opacity:local ? 1 : .4},{transform:'none',opacity:1}],{duration:200,easing})
+        }
       }
     }
     call.setMovie(!!stage)
