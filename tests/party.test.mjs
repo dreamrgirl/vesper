@@ -202,3 +202,131 @@ test('calls require enrolment, address only the other caller and invalidate old 
   for(const p of [host,restored,observer,guest,stranger]) assert.ok(!p.messages.some(m=>m.op==='signal'))
   assert.deepEqual(host.messages.filter(m=>m.op==='roster').at(-1).members[1],{id:1,status:'ready'})
 })
+
+const cloudOptions=(request,extra={})=>({callOptions:{
+  stun:'stun:stun.example.org:3478',turn:'',cloudflare:{keyId:'test-key',token:'private-test-token',request,...extra}
+}})
+const relayResponse=username=>Response.json({iceServers:[
+  {urls:['stun:stun.cloudflare.com:3478']},
+  {urls:['turn:turn.cloudflare.com:3478?transport=udp','turns:turn.cloudflare.com:443?transport=tcp',
+    'turn:turn.cloudflare.com:53?transport=udp','turn:untrusted.invalid:3478?transport=udp'],
+    username,credential:'password-'+username,other:'unexpected'},
+]},{status:201})
+const callOn={op:'call',active:true},callOff={op:'call',active:false}
+
+test('Cloudflare TURN issues private per-caller credentials and revokes on departure and room end',async t=>{
+  const requests=[]
+  const s=await fixture(t,cloudOptions(async (url,options)=>{
+    requests.push({url,options})
+    return url.endsWith('/revoke') ? new Response(null,{status:204}) : relayResponse('u+'+requests.length)
+  }))
+  const host=await open(s,{op:'create'})
+  const {code}=await host.take('joined')
+  const guest=await open(s,{op:'join',code})
+  await guest.take('joined')
+  assert.equal(requests.length,0)
+  host.send(callOn)
+  const a=await host.take('call-ready')
+  guest.send(callOn)
+  const b=await guest.take('call-ready')
+  assert.equal(requests.length,2)
+  const base='https://rtc.live.cloudflare.com/v1/turn/keys/test-key/credentials/'
+  for(const {url,options} of requests){
+    assert.equal(url,base+'generate-ice-servers')
+    assert.equal(options.method,'POST')
+    assert.equal(options.redirect,'error')
+    assert.equal(options.headers.Authorization,'Bearer private-test-token')
+    assert.deepEqual(JSON.parse(options.body),{ttl:43200})
+  }
+  assert.deepEqual(a.ice,[{urls:['stun:stun.example.org:3478']},{
+    urls:['turn:turn.cloudflare.com:3478?transport=udp','turns:turn.cloudflare.com:443?transport=tcp'],
+    username:'u+1',credential:'password-u+1',
+  }])
+  assert.equal(b.ice[1].username,'u+2')
+  assert.doesNotMatch(JSON.stringify([a,b,host.messages,guest.messages]),/private-test-token|test-key|unexpected/)
+  assert.doesNotMatch(JSON.stringify([host.messages,guest.messages]),/password-|credential/)
+  guest.send(callOff)
+  guest.send({op:'refresh'})
+  await guest.take('state')
+  host.send({op:'leave'})
+  await guest.take('ended')
+  assert.deepEqual(requests.slice(2).map(r=>r.url),[base+'u%2B2/revoke',base+'u%2B1/revoke'])
+})
+
+test('pending TURN joins cannot delay playback, overwrite a retry or reach a replaced socket',async t=>{
+  const pending=[],revoked=[]
+  const s=await fixture(t,cloudOptions(async url=>{
+    if(url.endsWith('/revoke')){revoked.push(url.split('/').at(-2));return new Response(null,{status:204})}
+    return new Promise(resolve=>pending.push(resolve))
+  }))
+  const host=await open(s,{op:'create'})
+  const {code}=await host.take('joined')
+  const guest=await open(s,{op:'join',code})
+  const {token}=await guest.take('joined')
+  guest.send(callOn)
+  guest.send(callOn)
+  guest.send({op:'refresh'})
+  await guest.take('state')
+  assert.equal(pending.length,1)
+  assert.ok(!guest.messages.some(m=>m.op==='call-ready'||m.members?.some(p=>p.call)))
+  host.send(clock)
+  assert.equal((await guest.take('state')).media.id,33)
+  guest.send(callOff)
+  guest.send(callOn)
+  guest.send({op:'refresh'})
+  await guest.take('state')
+  assert.equal(pending.length,2)
+  pending[1](relayResponse('current'))
+  const ready=await guest.take('call-ready')
+  assert.equal(ready.ice[1].username,'current')
+  pending[0](relayResponse('late'))
+  guest.send(callOff)
+  guest.send(callOn)
+  guest.send({op:'refresh'})
+  await guest.take('state')
+  const replacement=await open(s,{op:'resume',code,token})
+  await replacement.take('joined')
+  pending[2](relayResponse('stale'))
+  replacement.send({op:'refresh'})
+  await replacement.take('state')
+  assert.deepEqual(revoked.sort(),['current','late','stale'])
+  for(const p of [host,guest,replacement]) assert.ok(!p.messages.some(m=>m.op==='call-ready'))
+})
+
+test('Cloudflare errors, bad responses and timeouts keep direct calls available',async t=>{
+  for(const request of [
+    async()=>new Response('private error',{status:403}),
+    async()=>Response.json({iceServers:[{urls:['turn:elsewhere.invalid'],username:'a',credential:'b'}]}),
+    async(_url,{signal})=>{await once(signal,'abort');throw signal.reason},
+  ]){
+    let hits=0
+    const s=await fixture(t,cloudOptions((...args)=>{hits++;return request(...args)},{timeoutMs:25}))
+    const host=await open(s,{op:'create'})
+    await host.take('joined')
+    for(let i=0;i<2;i++){
+      host.send(callOn)
+      assert.deepEqual((await host.take('call-ready')).ice,[{urls:['stun:stun.example.org:3478']}])
+      host.send(callOff)
+    }
+    assert.equal(hits,1)
+  }
+})
+
+test('excessive relay requests fall back to direct connections without blocking the room',async t=>{
+  let issued=0
+  const s=await fixture(t,cloudOptions(async url=>url.endsWith('/revoke') ?
+    new Response(null,{status:204}) : relayResponse('user'+ ++issued)))
+  const host=await open(s,{op:'create'})
+  const {code}=await host.take('joined')
+  const guest=await open(s,{op:'join',code})
+  await guest.take('joined')
+  for(let i=0;i<21;i++){
+    const p=i%2 ? guest : host
+    p.send(callOn)
+    assert.equal((await p.take('call-ready')).ice.length,i<20?2:1)
+    p.send(callOff)
+  }
+  assert.equal(issued,20)
+  host.send(clock)
+  assert.equal((await guest.take('state')).media.id,33)
+})

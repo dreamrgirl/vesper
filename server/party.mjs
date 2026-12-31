@@ -124,6 +124,7 @@ export function attachParties(server, {
     clearTimeout(room.expiry);
     rooms.delete(room.code);
     for (const member of room.members.values()) {
+      calls.reset(member);
       clearTimeout(member.timer);
       send(member.ws, { op: 'ended', reason });
       member.ws?.close(1000);
@@ -133,19 +134,24 @@ export function attachParties(server, {
 
   function remove(room, member) {
     if (member === room.host) return end(room, 'ended');
+    calls.reset(member);
     clearTimeout(member.timer);
     room.members.delete(member.token);
     roster(room);
   }
 
-  function connect(ws, msg, address) {
-    // Bound code guesses and room creation even across new connections.
+  // Separate budgets for joining rooms and requesting paid relay credentials.
+  function budget(address) {
     let count = attempts.get(address);
     if (!count || count.expires < now()) {
       if (attempts.size >= 4096) attempts.delete(attempts.keys().next().value);
-      attempts.set(address, count = { n: 0, expires: now() + 60 });
+      attempts.set(address, count = { n: 0, turn: 0, expires: now() + 60 });
     }
-    if (++count.n > 60) return reject(ws, 'busy');
+    return count;
+  }
+
+  function connect(ws, msg, address) {
+    if (++budget(address).n > 60) return reject(ws, 'busy');
     let room, member;
     const create = msg.op === 'create';
     if (create) {
@@ -172,8 +178,7 @@ export function attachParties(server, {
       if (create) room.host = member;
     }
     member.shared = msg.shared === true;
-    member.call = undefined;
-    member.camera = false;
+    calls.reset(member);
     member.ws = ws;
     ws.seat = { room, member };
     send(ws, {
@@ -193,8 +198,7 @@ export function attachParties(server, {
       room.at = now();
     }
     member.ws = null;
-    member.call = undefined;
-    member.camera = false;
+    calls.reset(member);
     member.timer = setTimeout(() => remove(room, member), graceMs).unref();
     roster(room);
     if (member === room.host) sync(room);
@@ -254,7 +258,7 @@ export function attachParties(server, {
       } else if (msg.op === 'control') {
         control(room, member, msg);
       } else if (msg.op === 'call') {
-        calls.join(room, member, msg.active);
+        void calls.join(room, member, msg.active, budget(address));
       } else if (msg.op === 'camera') {
         calls.signal(room, member, msg);
       } else if (msg.op === 'refresh') {

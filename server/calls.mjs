@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { cloudflareTurn } from './cloudflare-turn.mjs';
 
 // Each call enrolment has a fresh address. It is unrelated to the private
 // room resume token. Old offers cannot reach a rejoined or replaced seat.
@@ -10,9 +11,11 @@ export function callService(send, roster, {
   stun = process.env.PARTY_STUN_URLS ?? 'stun:stun.l.google.com:19302',
   turn = process.env.PARTY_TURN_URLS ?? '',
   secret = process.env.PARTY_TURN_SECRET,
+  cloudflare,
 } = {}) {
   const stunUrls = list(stun, /^stuns?:./);
   const turnUrls = list(turn, /^turns?:./);
+  const relay = cloudflareTurn(cloudflare);
 
   function iceServers(id) {
     const servers = [];
@@ -27,17 +30,38 @@ export function callService(send, roster, {
     return servers;
   }
 
-  function join(room, member, active) {
-    if (active === true && !member.call) {
-      member.call = endpoint();
-      member.camera = false;
-      send(member.ws, { op: 'call-ready', call: member.call, ice: iceServers(member.call) });
-      roster(room);
-    } else if (active === false && member.call) {
-      member.call = undefined;
-      member.camera = false;
-      roster(room);
+  function reset(member) {
+    if (member.turnUser) void relay.revoke(member.turnUser);
+    member.turnUser = member.joining = member.call = undefined;
+    member.camera = false;
+  }
+
+  async function join(room, member, active, budget) {
+    if (active === false) {
+      const announced = !!member.call;
+      reset(member);
+      if (announced) roster(room);
+      return;
     }
+    if (active !== true || member.call || member.joining) return;
+    const id = member.joining = endpoint();
+    const ice = iceServers(id);
+    if (relay && ++budget.turn <= 20) {
+      const server = await relay.issue();
+      // A leave, reconnect or room closure can race the HTTP response.
+      if (member.joining !== id) {
+        if (server) void relay.revoke(server.username);
+        return;
+      }
+      if (server) {
+        member.turnUser = server.username;
+        ice.push(server);
+      }
+    }
+    member.joining = undefined;
+    member.call = id;
+    send(member.ws, { op: 'call-ready', call: id, ice });
+    roster(room);
   }
 
   function signal(room, member, msg) {
@@ -74,5 +98,5 @@ export function callService(send, roster, {
     // A slow call receiver must never fill its playback command queue.
     if (peer.ws.bufferedAmount < 32 * 1024) send(peer.ws, relay);
   }
-  return { join, signal };
+  return { join, signal, reset };
 }

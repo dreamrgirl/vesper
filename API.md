@@ -58,6 +58,8 @@ Splitting a movie across unrelated providers can mix different edits, timestamps
 
 The `joined` envelope advertises `calls: true` on supporting servers. A client joins separately with `{op:"call",active:true}`. The server sends that socket a `call-ready` message with a fresh call address and ICE configuration. The public roster includes a temporary `call` address for enrolled seats and `camera: true` for active cameras. A call address never grants access to a seat.
 
+When Cloudflare TURN is configured, `call-ready.ice` can include short-lived relay credentials. Treat the array as private and pass it to the browser's WebRTC implementation without logging it. The server announces a caller to the room only after sending that socket its ICE configuration. Credential requests do not block playback commands. If Cloudflare is unavailable, the server sends the remaining ICE servers.
+
 The lower-numbered seat in each pair offers two bidirectional WebRTC transceivers for voice and camera. A `signal` message includes `from`, `to` and a session description, ICE candidate or restart request. The server verifies both endpoints in the same room and relays a bounded message only to the other socket. The sender has a separate signalling budget and a 32 KiB maximum message size for SDP. Playback messages retain the 4 KiB limit.
 
 Send `{op:"camera",from,on}` when camera availability changes. Send `{op:"call",active:false}` to leave the call while keeping the watch party. A disconnect or replacement invalidates the address. A reconnecting tab negotiates fresh connections. A reload requires a new opt-in. See [network configuration and privacy](docs/watch-party-calls.md).

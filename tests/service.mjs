@@ -111,7 +111,10 @@ export async function service(partyOptions) {
       res.writeHead(404).end()
     } catch { if (!res.headersSent) res.writeHead(500); res.end() }
   })
-  const parties=attachParties(server,partyOptions)
+  // Local fixtures must never contact a real TURN account from the environment.
+  const parties=attachParties(server,{...partyOptions,callOptions:{
+    cloudflare:{keyId:'',token:''}, ...partyOptions?.callOptions,
+  }})
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   const base='http://127.0.0.1:'+server.address().port
