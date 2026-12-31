@@ -1,5 +1,7 @@
 # Verification
 
+The [call tests](call.spec.mjs) use real browser WebRTC connections on a local test server with fake devices and no external ICE services. They cover consent, camera removal, audio transmission, holding and releasing the mic, dragging to either edge, phone rotation, fullscreen, staying in a call while browsing, multi-user reconnection and device cleanup. Set `VESPER_CALL_BENCH=1` for the optional [movie and call comparison](../docs/watch-party-calls.md). The Windows checks inject synthetic camera and mic tracks only in local tests.
+
 Use Node.js 22.18+ or 24+, installed Chrome or Edge, and FFmpeg with H.264, AAC, VP9 and Opus encoders. The release files need none of the development tools.
 
 ```powershell

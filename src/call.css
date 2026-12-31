@@ -1,0 +1,220 @@
+.call-dock {
+  --safe-top:env(safe-area-inset-top,0px);
+  --safe-left:env(safe-area-inset-left,0px);
+  --safe-right:env(safe-area-inset-right,0px);
+  --safe-bottom:env(safe-area-inset-bottom,0px);
+  --bubble: clamp(72px, 7.8vw, 110px);
+  --inset: max(14px,env(safe-area-inset-right));
+  position:fixed;
+  top:calc(var(--top) + 14px);
+  right:max(var(--inset),var(--gutter));
+  z-index:18;
+  display:flex;
+  align-items:flex-end;
+  flex-direction:column;
+  gap:9px;
+  max-width:calc(100vw - 2 * var(--inset));
+  color:white;
+  cursor:default;
+  text-align:left;
+  font-size:14px;
+  line-height:1.35;
+  pointer-events:none;
+  transform-origin:top right;
+  font-variant-numeric:tabular-nums;
+  user-select:none;
+}
+.call-dock[data-side="left"] {
+  left:max(14px,env(safe-area-inset-left));
+  right:auto;
+  align-items:flex-start;
+  transform-origin:top left;
+}
+.call-dock button { min-width:44px; min-height:44px; border-radius:24px; gap:7px; font-size:14px; font-weight:650 }
+.call-dock button:disabled { opacity:.6; cursor:default }
+.call-dock button svg { width:20px; height:20px; flex-shrink:0; pointer-events:none }
+.call-dock :is(button,input) { pointer-events:auto }
+.call-dock button:focus-visible { outline:2px solid white; outline-offset:1px }
+.call-dock .call-heading { display:none; align-items:center; justify-content:space-between; gap:6px }
+.call-heading span, .call-state { color:#c6c6cb; font-size:12px; font-weight:500 }
+.call-cameras { display:flex; flex-wrap:wrap; max-width:calc(2 * var(--bubble) + 8px); gap:8px; justify-content:flex-end }
+[data-side="left"] .call-cameras { justify-content:flex-start }
+.call-cameras.group { --bubble:clamp(47px,5vw,70px); max-width:calc(4 * var(--bubble) + 24px) }
+.call-face {
+  position:relative;
+  overflow:hidden;
+  isolation:isolate;
+  border-radius:50%;
+  width:var(--bubble);
+  height:var(--bubble);
+  background:#121216ee;
+  box-shadow:0 3px 15px #0006,inset 0 0 0 1px #ffffff4d;
+  padding:3px;
+  opacity:0;
+}
+.call-face.show { opacity:1 }
+.call-face.local { order:1 }
+.call-face video { border-radius:inherit; width:100%; height:100%; object-fit:cover; opacity:var(--camera-opacity); display:block }
+.call-face.local video { transform:scaleX(-1) }
+.call-face span {
+  position:absolute;
+  inset:auto 0 0;
+  padding:13px 0 8px;
+  text-align:center;
+  color:white;
+  font-size:11px;
+  font-weight:650;
+  text-shadow:0 1px 3px #000a;
+  background:linear-gradient(transparent,#0009);
+}
+.call-cameras.group .call-face span { font-size:10px; padding-bottom:4px }
+[data-frame="light"] .call-face { background:#f6f6f6 }
+[data-frame="clear"] .call-face { background:transparent; padding:0; box-shadow:none }
+.call-controls, .call-bar, .call-mic { display:flex; align-items:center; gap:2px }
+.call-controls, .call-panel, .call-alert {
+  pointer-events:auto;
+  background:#18181cf5;
+  border:1px solid #ffffff35;
+  border-radius:26px;
+  padding:2px;
+  box-shadow:0 4px 22px #0005;
+}
+.call-controls:has(> [hidden] + [hidden]) { display:none }
+.call-dock.joined .call-controls, #party .call-dock.joined .call-controls {
+  border:0; background:transparent; padding:0; box-shadow:none; pointer-events:none;
+}
+.call-dock .call-bar { gap:6px }
+.call-dock .call-mic { gap:0 }
+.call-dock .call-bar button {
+  width:44px;
+  height:44px;
+  border:1px solid #ffffff42;
+  background:#16161ae8;
+  box-shadow:0 2px 10px #0004;
+  touch-action:none;
+  -webkit-touch-callout:none;
+}
+.call-dock .call-bar [data-call="mic"][data-mode="hold"] svg { width:24px; height:24px }
+.call-dock .call-bar [data-call="mic"][aria-pressed="true"] { color:#77f4b7; background:#0c3b2de8; border-color:#77f4b777 }
+.call-dock .call-bar [data-call="camera"][aria-pressed="true"] { background:#f9f9fa; color:#101012 }
+.call-dock .call-bar [data-call="modes"] {
+  min-width:31px; width:31px; position:relative; background:transparent; border:none; box-shadow:none;
+}
+.call-dock .call-bar [data-call="modes"]::before { content:''; position:absolute; inset:0 -10px 0 -3px }
+.call-dock .call-bar [data-call="modes"] svg {
+  width:24px; height:24px; background:#16161ae8; border-radius:50%; padding:4px;
+  border:1px solid #ffffff42; box-shadow:0 2px 8px #0004;
+}
+.call-dock [data-call="modes"][aria-expanded="true"] svg { transform:rotate(180deg) }
+.call-dock [data-call="expand"], #party [data-call="tuck"] { display:none }
+.call-dock[data-tucked] > :not([data-call="expand"]) { display:none }
+.call-dock[data-tucked] [data-call="expand"] {
+  display:flex; position:relative; width:44px; height:52px;
+  border-radius:20px; color:white; background:#17171bec; border:1px solid #ffffff38;
+  box-shadow:0 1px 10px #0004;
+}
+.call-dock[data-tucked="right"] [data-call="expand"] { margin-right:-18px; padding-right:10px }
+.call-dock[data-tucked="left"] [data-call="expand"] { margin-left:-18px; padding-left:10px }
+.call-dock[data-tucked="left"] [data-call="expand"] svg { transform:rotate(180deg) }
+.call-dock.sharing [data-call="expand"]::after {
+  content:''; position:absolute; top:6px; width:6px; height:6px; border-radius:50%; background:#78efb9;
+}
+.call-dock:not(#party *) .call-cameras { touch-action:none; pointer-events:auto; cursor:grab; -webkit-touch-callout:none }
+.call-face :is(video,span) { pointer-events:none }
+.call-dock.placed, #player .call-dock.placed, #details .call-dock.placed {
+  inset:0 auto auto 0; width:max-content; transition:none;
+}
+.call-dock.dragging .call-cameras, .call-dock.dragging button { cursor:grabbing }
+.call-dock.faded:not(.pressing,:has(:focus-visible)) .call-controls { opacity:.28 }
+.call-dock.faded.sharing:not(.pressing,:has(:focus-visible)) .call-controls { opacity:.5 }
+.call-dock [data-call="join"] { padding:0 14px }
+.call-dock [data-call="return"] { padding:0 14px; color:#111; background:white; box-shadow:0 3px 14px #0004 }
+.call-dock [data-call="join"] svg { width:18px }
+.call-dock button[aria-expanded="true"] { background:#ffffff20 }
+.call-panel, .call-alert {
+  width:min(259px,calc(100vw - 38px));
+  border-radius:16px;
+  padding:12px;
+  cursor:auto;
+  max-height:calc(100dvh - 142px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+.call-panel { position:absolute; z-index:1; max-height:calc(100dvh - 185px) }
+.call-panel [data-view] { display:grid; gap:4px }
+.call-panel strong { display:block; font-size:16px; font-weight:750; line-height:32px; padding-left:6px; letter-spacing:-.02em }
+.call-panel small { margin:-4px 6px 6px }
+.call-dock .call-panel p, #party .call-panel p { font-size:13px; line-height:1.42; color:#c6c6cb; margin:0 5px 9px }
+.call-panel button { padding:0 10px; font-size:14px; border-radius:9px; gap:10px }
+.call-panel [data-view] > button { justify-content:flex-start }
+.call-panel [data-call="close"] { position:absolute; top:5px; right:4px; padding:0; border-radius:50% }
+.call-panel [data-call="close"] svg { width:17px }
+.call-panel button[aria-pressed="true"] { background:#ffffff1d }
+.call-panel [data-view="modes"] button[aria-pressed="true"]::after { content:'✓'; margin-left:auto; font-size:15px }
+.call-panel [data-call="with-mic"] { background:white; color:#141415 }
+.call-panel [data-call="leave"] { color:#ff9098; margin-top:4px; background:#f20a2217 }
+.call-setting, .call-opacity { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:13px; font-weight:580; padding-left:6px }
+.call-setting > div { display:flex; gap:3px }
+.call-setting button { font-size:13px }
+.call-swatches button { position:relative; padding:0; border-radius:50% }
+.call-swatches button::after { content:''; height:22px; width:22px; border-radius:50%; border:1px solid #ffffff6b; background:#08080a }
+.call-swatches [data-call="clear"]::after { background:linear-gradient(135deg,transparent 46%,#ddd 47%,#ddd 53%,transparent 54%) }
+.call-swatches [data-call="light"]::after { background:white }
+.call-swatches button[aria-pressed="true"]::after { outline:2px solid #eee; outline-offset:3px }
+.call-opacity { flex-wrap:wrap; padding:6px 7px 0; gap:0 }
+.call-opacity output { color:#c6c6cb }
+.call-dock .call-opacity input, #party .call-opacity input {
+  width:100%; flex:none; accent-color:#fff; background:transparent; border:0; padding:0; margin:0; height:38px;
+}
+.call-alert { display:flex; align-items:center; gap:8px; font-size:13px; color:#ffe5e5; padding:6px 7px 6px 13px }
+.call-alert button { margin-left:auto; font-size:13px }
+.call-heading, .call-alert { overflow-wrap:anywhere }
+#party-call-slot:has(.call-dock:not([hidden])) { border-top:1px solid #ffffff20; padding:14px 0; margin-bottom:10px; border-bottom:1px solid #ffffff20 }
+#party .call-dock { position:relative; inset:auto; max-width:none; width:100%; align-items:stretch; gap:10px }
+#party .call-heading { display:flex; font-size:15px }
+#party .call-cameras { align-self:center; justify-content:center }
+#party .call-controls { align-self:center; box-shadow:none; background:#101013 }
+#party .call-dock:not(.joined) .call-controls, #party [data-call="join"] { width:100%; justify-content:center }
+#party .call-panel, #party .call-alert { position:relative; width:100%; max-height:none; background:#101013; box-shadow:none }
+#party-call-slot { grid-column:1/-1 }
+#details:has(.call-dock) { animation:none }
+#details:has(.call-dock) article { animation:pop .23s var(--ease-out) }
+#details .call-dock:not(.placed) { top:max(72px,calc(env(safe-area-inset-top) + 52px)); right:var(--inset) }
+#details .call-dock[data-side="left"]:not(.placed) { right:auto }
+#player .call-dock {
+  position:absolute;
+  right:var(--right);
+  top:calc(var(--top) + var(--control) + 12px);
+  z-index:5;
+  --bubble:clamp(58px,6vw,90px);
+}
+#player .call-dock[data-side="left"]:not(.placed) { right:auto; left:var(--left) }
+#player .call-controls { order:-1 }
+#player.quiet .call-dock:not(.placed) { transform:translateY(calc(-1 * (var(--top) + var(--control)) + env(safe-area-inset-top))) }
+#player.quiet .call-dock:not(.joined):has(.call-panel[hidden]) { visibility:hidden; opacity:0 }
+#player:has(#options:not([hidden])) .call-dock[data-side="right"] { visibility:hidden }
+@media (hover:hover) and (pointer:fine) {
+  .call-panel button:not(:disabled,[aria-pressed="true"],[data-call="with-mic"]):hover { background-color:#ffffff17 }
+  .call-bar button:not(:disabled,[aria-pressed="true"],[data-call="modes"]):hover { background-color:#303036 }
+  .call-panel [data-call="with-mic"]:hover { background:#ddd }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .call-face.show, .call-panel:not([hidden]) { animation:party-in .2s var(--ease-out) }
+  #player .call-dock, .call-controls { transition:transform .2s var(--ease-out),opacity .18s ease }
+}
+@media (max-width:660px), (max-height:480px) {
+  .call-dock { --bubble:62px; right:var(--inset) }
+  .call-face span { font-size:10px; padding-bottom:5px }
+  .call-dock [data-call="join"] { font-size:13px; padding-inline:10px }
+  #player .call-cameras.group { --bubble:42px; gap:4px; max-width:180px }
+  #player .call-dock { gap:6px; --bubble:54px }
+}
+@media (max-width:660px) {
+  body > .call-dock:not(.placed) { top:calc(var(--top) + 42px) }
+}
+@media (max-height:480px) and (orientation:landscape) {
+  #player .call-dock { --bubble:48px; gap:5px }
+  #player .call-cameras { gap:4px }
+  #party-call-slot { grid-column:1; grid-row:auto }
+}

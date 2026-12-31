@@ -3,6 +3,7 @@ import { verifyCatalogue } from './live.mjs'
 import { verifyUpgrade } from './connection.mjs'
 import { checkAudio } from './audio-check.mjs'
 import { checkBoost } from './sound-check.mjs'
+import { syntheticDevices, checkCallPair, checkCallEnded } from './call-windows.mjs'
 import { checkDenied, checkProviders } from './provider-check.mjs'
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
@@ -12,7 +13,7 @@ import { back, button, create, join, leave, paused, ready, synced } from './part
 const port = Number(process.argv[2])
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Expected a WebView2 test port.')
 const server = await service()
-const shared = await service()
+const shared = await service({callOptions:{stun:'',turn:''}})
 // Optional deployment check. Only room messages use the live service.
 const liveParty = process.env.VESPER_LIVE_PARTY === '1'
 const site = liveParty ? 'https://dreamrgirl.github.io/vesper/' : shared.base+'/vesper/'
@@ -48,9 +49,9 @@ try {
   await expect.poll(()=>page.locator('.backdrop').evaluate(img=>img.naturalWidth)).toBeGreaterThan(1000)
   expect(await page.evaluate(()=>document.fonts.check('16px "DM Sans"'))).toBe(true)
   await page.locator('.feature .primary').click()
-  const video = page.locator('#player video')
+  const video = page.locator('#player .picture video')
   await expect.poll(()=>video.evaluate(v=>v.currentTime)).toBeGreaterThan(.1)
-  const checkFullHD = client => expect.poll(()=>client.locator('#player video')
+  const checkFullHD = client => expect.poll(()=>client.locator('#player .picture video')
     .evaluate(v=>[v.videoWidth,v.videoHeight]),{timeout:14000}).toEqual([1920,1080])
   await checkFullHD(page)
   console.log('Playback ready',await video.evaluate(v=>[v.currentTime,v.readyState]))
@@ -140,11 +141,13 @@ try {
     await web.goto(site)
     await web.locator('#enter').click()
     await expect(web.locator('.feature h1')).toHaveText('Season Test')
+    if (!liveParty) await Promise.all([syntheticDevices(page),syntheticDevices(web)])
     for (const [host,guest] of [[page,web],[web,page]]) {
       const code=await create(host)
       await back(host)
       await join(guest,host===web ? site+'#party='+code : code)
       await expect(guest.locator('#party-members')).toContainText('Guest 1 (you)')
+      if (!liveParty) await checkCallPair(host,guest)
       await host.locator('.feature .primary').click()
       await Promise.all([ready(host),ready(guest)])
       await Promise.all([checkFullHD(host),checkFullHD(guest)])
@@ -155,11 +158,15 @@ try {
       await synced(host,guest,.2)
       if (!liveParty) {
         await expect(guest.locator('.timeline input')).toBeEnabled()
+        for (const client of [host,guest]) {
+          await expect(client.locator('[data-call="mic"]')).toHaveAttribute('data-mode','hold')
+          await expect(client.locator('.call-face.show')).toHaveCount(2)
+        }
         await button(guest,'rewind').click()
-        await expect.poll(()=>host.locator('#player video').evaluate(v=>v.currentTime)).toBeLessThan(6)
+        await expect.poll(()=>host.locator('#player .picture video').evaluate(v=>v.currentTime)).toBeLessThan(6)
         await synced(host,guest,.2)
         await button(guest,'forward').click()
-        await expect.poll(()=>host.locator('#player video').evaluate(v=>v.currentTime)).toBeGreaterThan(13)
+        await expect.poll(()=>host.locator('#player .picture video').evaluate(v=>v.currentTime)).toBeGreaterThan(13)
         await synced(host,guest,.2)
         await guest.keyboard.press('Space')
         await Promise.all([ready(host),ready(guest)])
@@ -170,6 +177,7 @@ try {
       await ready(guest)
       await leave(host)
       await expect.poll(()=>paused(guest)).toBe(true)
+      if (!liveParty) await Promise.all([checkCallEnded(host),checkCallEnded(guest)])
       if (!liveParty) await expect.poll(()=>shared.parties.stats().rooms).toBe(0)
       await Promise.all([button(host,'back').click(),button(guest,'back').click()])
       await expect(page.locator('#player')).toBeHidden()

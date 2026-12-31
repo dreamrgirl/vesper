@@ -18,7 +18,10 @@ export type Transport = { media:PartyMedia, action:'play' | 'pause' }
   | { media:PartyMedia, action:'seek', position:number }
 interface Seat { code: string, token: string, id: number }
 type Status = 'ready' | 'loading' | 'playing' | 'paused' | 'blocked' | 'error'
-interface Member { id: number, status: Status | 'reconnecting' }
+interface Member { id: number, status: Status | 'reconnecting', call?: string, camera?: boolean }
+export type CallSignal = { description: RTCSessionDescriptionInit } | { candidate: RTCIceCandidateInit } | { restart: true }
+export type CallMessage = {op:'call-ready', call:string, ice:RTCIceServer[]}
+  | ({op:'signal', from:string, to:string} & CallSignal)
 export type PartyEvent = 'connecting' | 'joined' | 'restored' | 'state' | 'roster' | 'reconnecting' | 'ended' | 'left' | 'error'
 const sessionKey = 'vesper.party.' + partyBase
 const lobby = (): Clock => ({ media: null, position: 0, playing: false, rate: 1 })
@@ -65,6 +68,8 @@ export class Party {
   phase: 'idle' | 'connecting' | 'connected' | 'reconnecting' = 'idle'
   message = ''
   shared = false
+  calls = false
+  oncall: (message: CallMessage) => void = () => {}
   jump = false
   oncontrol: (request: Transport) => void = () => {}
   onchange: (event: PartyEvent) => void = () => {}
@@ -92,6 +97,15 @@ export class Party {
 
   private send(data: object) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(data))
+  }
+  call(active: boolean) {
+    if (this.calls && this.connected) this.send({op:'call',active})
+  }
+  signal(from: string, to: string, data: CallSignal) {
+    if (this.calls && this.connected) this.send({op:'signal',from,to,...data})
+  }
+  camera(from: string, on: boolean) {
+    if (this.calls && this.connected) this.send({op:'camera',from,on})
   }
   private update(clock: Clock) {
     this.clock = clock
@@ -132,7 +146,7 @@ export class Party {
     this.phase = 'idle'
     this.attempts = 0
     this.seat = undefined
-    this.shared = this.jump = false
+    this.calls = this.shared = this.jump = false
     this.members = []
     this.update(lobby())
     this.message = reason ? Object.hasOwn(messages,reason) ? messages[reason] : messages.offline : ''
@@ -184,6 +198,7 @@ export class Party {
           clearTimeout(this.timeout)
           this.attempts = 0
           this.lastStatus = undefined
+          this.calls = msg.calls === true
           this.shared = msg.shared === true
           this.jump = false
           this.seat = {id:msg.id,code:msg.code,token:msg.token}
@@ -197,6 +212,9 @@ export class Party {
           this.limit = msg.limit
           this.shared = msg.shared === true
           this.onchange('roster')
+          break
+        case 'call-ready': case 'signal':
+          if (this.connected && this.calls) this.oncall(msg)
           break
         case 'control':
           if (this.host && this.shared && msg.media) this.oncontrol(msg)

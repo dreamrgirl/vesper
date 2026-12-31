@@ -54,6 +54,16 @@ Splitting a movie across unrelated providers can mix different edits, timestamps
 
 ## Watch party protocol
 
+### Call signalling
+
+The `joined` envelope advertises `calls: true` on supporting servers. A client joins separately with `{op:"call",active:true}`. The server sends that socket a `call-ready` message with a fresh call address and ICE configuration. The public roster includes a temporary `call` address for enrolled seats and `camera: true` for active cameras. A call address never grants access to a seat.
+
+The lower-numbered seat in each pair offers two bidirectional WebRTC transceivers for voice and camera. A `signal` message includes `from`, `to` and a session description, ICE candidate or restart request. The server verifies both endpoints in the same room and relays a bounded message only to the other socket. The sender has a separate signalling budget and a 32 KiB maximum message size for SDP. Playback messages retain the 4 KiB limit.
+
+Send `{op:"camera",from,on}` when camera availability changes. Send `{op:"call",active:false}` to leave the call while keeping the watch party. A disconnect or replacement invalidates the address. A reconnecting tab negotiates fresh connections. A reload requires a new opt-in. See [network configuration and privacy](docs/watch-party-calls.md).
+
+### Playback and membership
+
 The [room service](server/party.mjs) upgrades `/api/party` on the existing HTTP port. The [client](src/party.ts) converts HTTPS to WSS and HTTP to WS. The party endpoint comes from the saved watch party setting, then `VITE_PARTY_BASE_URL`, then the build’s `VITE_API_BASE_URL`, then the current API. Set `VITE_SITE_URL` when building standalone clients to give them a public invite destination. The invite fragment contains only a guest code. Pasting a link never changes the API endpoints.
 
 - Send `create`, `join` with an eight-character `code`, or `resume` with the code and a private `token`. The `joined` response returns the viewer’s seat, token and projected room clock. Seat zero is the host. A token stays in that tab’s session storage.

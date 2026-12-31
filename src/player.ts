@@ -337,7 +337,7 @@ export class Player {
     this.host.classList.toggle('party-guest',this.party.guest)
     this.host.classList.toggle('shared-playback',this.party.shared && !this.hostAway)
     this.seek.disabled = !this.canSeek || !Number.isFinite(this.video.duration)
-    const back = this.party.guest ? 'Leave party and browse' : 'Back to browse'
+    const back = this.party.guest && !this.room.call.active ? 'Leave party and browse' : 'Back to browse'
     this.button('back','back',back)
   }
   private get canSeek() {
@@ -857,7 +857,7 @@ export class Player {
   }
   private fullscreen() {
     if (desktop) desktop.postMessage(this.nativeFullscreen ? 'vesper:leave' : 'vesper:enter')
-    else return this.web.toggle(this.party.shared || this.picture.active)
+    else return this.web.toggle(this.party.shared || this.picture.active || this.room.call.active)
   }
   private async pip() {
     if (!document.pictureInPictureEnabled) return
@@ -1191,6 +1191,7 @@ export class Player {
   private key(e: KeyboardEvent) {
     if (e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented || this.room.dialog.open) return
     const target = e.target as HTMLElement
+    if (target.closest('.call-dock') && [' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
     const key = e.key.toLowerCase()
     this.sound.resume()
     if (target.matches('.boost-modes input') && (key === ' ' || key === 'enter' || key.startsWith('arrow'))) return
@@ -1270,6 +1271,10 @@ export class Player {
       this.hideTimer = window.setTimeout(() => this.hide(), 2400)
   }
   private hide() {
+    if (this.host.querySelector('.call-dock.pressing,.call-panel:not([hidden])')) {
+      this.wake()
+      return
+    }
     if (!this.video.paused && !this.menu && !this.scrubbing) this.host.classList.add('quiet')
   }
   private buffer(show = true) {

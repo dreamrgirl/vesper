@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { callService } from './calls.mjs';
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const makeCode = () => Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
@@ -20,7 +21,7 @@ function timeline(data) {
     media.season = m.season;
     media.episode = m.episode;
   }
-  // Only catalogue coordinates and a playback clock cross the room boundary.
+  // Never include stream URLs, credentials or local paths in the playback clock.
   return { media, position: data.position, playing: data.playing, rate: data.rate,
     waiting: !data.playing && data.waiting === true };
 }
@@ -53,11 +54,15 @@ function reject(ws, reason) {
 export function attachParties(server, {
   size = Number(process.env.PARTY_SIZE) || 8, maxRooms = 64, maxClients = 256,
   graceMs = 45_000, lifetimeMs = 12 * 3600_000,
+  callOptions,
   origins = process.env.PARTY_ORIGINS ?? 'https://dreamrgirl.github.io,https://vesper.localhost,null',
 } = {}) {
   const limit = Math.max(2, Math.min(32, Math.floor(size)));
   const trusted = new Set(origins.split(',').map(x => x.trim()).filter(Boolean));
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
+  // Browser SDP offers often exceed 4 KiB. Only enrolled callers can send
+  // these larger messages, and they have a separate budget from playback.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024, perMessageDeflate: false });
+  const calls = callService(send, roster, callOptions);
   const rooms = new Map(), attempts = new Map();
 
   function upgrade(req, socket, head) {
@@ -81,6 +86,7 @@ export function attachParties(server, {
     broadcast(room, {
       op: 'roster', limit, shared: room.host.shared, members: Array.from(room.members.values(), m => ({
         id: m.id, status: m.ws ? m.status : 'reconnecting',
+        call: m.call, camera: m.camera || undefined,
       })),
     });
   }
@@ -166,11 +172,13 @@ export function attachParties(server, {
       if (create) room.host = member;
     }
     member.shared = msg.shared === true;
+    member.call = undefined;
+    member.camera = false;
     member.ws = ws;
     ws.seat = { room, member };
     send(ws, {
       op: 'joined', code: room.code, token: member.token, id: member.id,
-      clock: state(room, ws), shared: room.host.shared,
+      clock: state(room, ws), shared: room.host.shared, calls: true,
     });
     roster(room);
     if (member === room.host && !create) sync(room);
@@ -185,6 +193,8 @@ export function attachParties(server, {
       room.at = now();
     }
     member.ws = null;
+    member.call = undefined;
+    member.camera = false;
     member.timer = setTimeout(() => remove(room, member), graceMs).unref();
     roster(room);
     if (member === room.host) sync(room);
@@ -207,15 +217,24 @@ export function attachParties(server, {
       ws.pingAt = null;
     });
     ping(ws);
-    let credits = 30, last = now();
+    let credits = 30, last = now(), iceCredits = 120, lastIce = now();
     ws.on('message', (raw, binary) => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      credits = Math.min(30, credits + (now() - last) * 10) - 1;
-      last = now();
-      if (credits < 0 || binary) return reject(ws, 'invalid');
+      if (binary || (raw.length > 4096 && !ws.seat?.member.call)) return reject(ws, 'invalid');
       let msg;
       try { msg = JSON.parse(raw); } catch { return reject(ws, 'invalid'); }
       if (!msg || typeof msg.op !== 'string') return reject(ws, 'invalid');
+      if (msg.op === 'signal' && ws.seat?.member.call) {
+        const { room, member } = ws.seat;
+        iceCredits = Math.min(120, iceCredits + (now() - lastIce) * 15) - Math.ceil(raw.length / 4096);
+        lastIce = now();
+        if (iceCredits < 0) return reject(ws, 'invalid');
+        if (member.ws === ws) calls.signal(room, member, msg);
+        return;
+      }
+      credits = Math.min(30, credits + (now() - last) * 10) - 1;
+      last = now();
+      if (credits < 0 || raw.length > 4096) return reject(ws, 'invalid');
       if (!ws.seat) return connect(ws, msg, address);
       const { room, member } = ws.seat;
       if (member.ws !== ws) return;
@@ -234,6 +253,10 @@ export function attachParties(server, {
         sync(room, msg.jump === true);
       } else if (msg.op === 'control') {
         control(room, member, msg);
+      } else if (msg.op === 'call') {
+        calls.join(room, member, msg.active);
+      } else if (msg.op === 'camera') {
+        calls.signal(room, member, msg);
       } else if (msg.op === 'refresh') {
         send(ws, state(room, ws));
       }

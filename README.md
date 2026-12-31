@@ -57,7 +57,13 @@ The host can return to browse to choose another title. **End party** closes the 
 
 For a local Windows video service, set **API base URL** to its address and keep **Watch party server** on the same public service as your friends. The packaged clients already default to the shared room server. Do not expose a private PC service or put credentials in an invite.
 
-Voice and camera calls are [planned separately](docs/watch-party-calls.md). Joining a party does not request access to either device.
+### Talk during a party
+
+Use **Join call** in the room, on the homepage or in the player. Choose **Listen only** to hear others without sharing a device. Full mic is the lobby default when you opt in. Movies start in push-to-talk mode. Hold the mic or **V** to speak, then release to mute. Use the small arrow to change modes or leave the call. Tap the camera separately to show your video.
+
+Drag the camera button or a video bubble to move the controls. Slide them to either edge to tuck them away, then hover over or tap the arrow to reopen. The controls fade after ten seconds. Tucking them away keeps the call running. Guests in a call can browse and use **Back to video** to catch up.
+
+Calls use direct WebRTC connections. Only share invites with people you trust. The party server needs the call update, and some networks need an optional relay. See [call controls, hosting and performance](docs/watch-party-calls.md).
 
 ## Watch and switch
 

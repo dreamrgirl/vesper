@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 
-export const video = page => page.locator('#player video')
+export const video = page => page.locator('#player .picture video')
 export const current = page => video(page).evaluate(v=>v.currentTime)
 export const paused = page => video(page).evaluate(v=>v.paused)
 export const button = (page,action) => page.locator('#player [data-do="'+action+'"]:visible').first()

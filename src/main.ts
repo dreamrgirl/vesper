@@ -4,6 +4,7 @@ import './responsive.css'
 import './player.css'
 import './network.css'
 import './party.css'
+import './call.css'
 import './stream.css'
 import { streamDialog } from './open-stream.ts'
 import * as api from './api.ts'
@@ -24,7 +25,8 @@ const browse = required('#browse')
 const details = required<HTMLDialogElement>('#details')
 const screen = required<HTMLDialogElement>('#player')
 const party = new Party()
-const room = partyControls(party)
+const room = partyControls(party,returnToFilm)
+let browsingInCall = false
 const search = required('#search')
 const query = required<HTMLInputElement>('#query')
 const files = required<HTMLInputElement>('#files')
@@ -281,7 +283,12 @@ function dismiss() {
   viewer?.changed()
   if (wasPlaying) {
     if (party.host) party.clearTitle()
-    else if (party.guest && party.clock.media) party.leave()
+    else if (party.guest && party.clock.media) {
+      if (room.call.active) {
+        browsingInCall = true
+        party.status('ready')
+      } else party.leave()
+    }
   }
   details.close()
   details.innerHTML = ''
@@ -306,28 +313,35 @@ function start(t: Title, ep?: Episode, restart = false, followRoom = false) {
   viewer?.changed()
 }
 
+function returnToFilm() {
+  const { media } = party.clock
+  if (!party.connected || !media) return
+  browsingInCall = false
+  room.dialog.close()
+  connection.close()
+  const t = known.get(media.type + ':' + media.id) ?? canonical({
+    type:media.type, id:media.id, title:'Watch party', genre:'', summary:'',
+  })
+  const ep = media.type === 'tv' ? episodeAt(t,media.season!,media.episode!) : undefined
+  start(t,ep,true,true)
+}
+
 party.oncontrol = request => player?.applyControl(request)
 party.onchange = event => {
   const entering = event === 'joined' || event === 'restored'
   if (entering && stream.open) stream.close()
   const { media } = party.clock
+  if (!media || !party.code) browsingInCall = false
   if ((entering || event === 'state') && (party.guest || event === 'restored')) {
     if (media) {
-      if (!player?.matches(media)) {
-        room.dialog.close()
-        connection.close()
-        const t = known.get(media.type + ':' + media.id) ?? canonical({
-          type:media.type, id:media.id, title:'Watch party', genre:'', summary:'',
-        })
-        const ep = media.type === 'tv' ? episodeAt(t,media.season!,media.episode!) : undefined
-        start(t,ep,true,true)
-      } else if (entering) room.dialog.close()
+      if (!browsingInCall && !player?.matches(media)) returnToFilm()
+      else if (entering) room.dialog.close()
     } else if (player || entering) {
       if (player) {
         dismiss()
         if (history.state?.overlay) history.back()
       }
-      room.show()
+      if (!room.call.active) room.show()
     }
   }
   player?.partyChanged(event)

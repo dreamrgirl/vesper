@@ -77,6 +77,8 @@
 #party-members { padding:0; margin:0 0 18px; max-height:min(218px,25dvh); overflow:auto; scrollbar-width:thin }
 #party-members li { font-size:15px; min-height:32px; padding-right:4px }
 #party-members li span:last-child { font-size:14px; color:var(--sub) }
+#party-members .caller { display:inline-flex; vertical-align:-2px; margin-right:7px }
+#party-members .caller svg { color:#8ee6bb; width:15px; height:15px }
 #party-leave { font-size:14px; min-height:44px; font-weight:650; color:#ff939c }
 #player.in-party [data-do="open"],
 #player.party-guest :is([data-do="speed"], [data-do="next"], [data-do="episodes"], .end-screen),
