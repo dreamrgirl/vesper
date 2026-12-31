@@ -12,7 +12,10 @@ interface Clock {
   position: number
   playing: boolean
   rate: number
+  waiting?: boolean
 }
+export type Transport = { media:PartyMedia, action:'play' | 'pause' }
+  | { media:PartyMedia, action:'seek', position:number }
 interface Seat { code: string, token: string, id: number }
 type Status = 'ready' | 'loading' | 'playing' | 'paused' | 'blocked' | 'error'
 interface Member { id: number, status: Status | 'reconnecting' }
@@ -61,6 +64,9 @@ export class Party {
   limit = 8
   phase: 'idle' | 'connecting' | 'connected' | 'reconnecting' = 'idle'
   message = ''
+  shared = false
+  jump = false
+  oncontrol: (request: Transport) => void = () => {}
   onchange: (event: PartyEvent) => void = () => {}
 
   get code() { return this.seat?.code ?? '' }
@@ -91,10 +97,14 @@ export class Party {
     this.clock = clock
     this.received = performance.now()
   }
-  publish(clock: Clock) {
+  publish(clock: Clock, jump = false) {
     if (!this.host || !this.connected) return
     this.update(clock)
-    this.send({op:'sync',...clock})
+    this.send({op:'sync',...clock,jump})
+  }
+  control(action: Transport['action'], position?: number) {
+    if (!this.guest || !this.shared || !this.connected || !this.clock.media) return
+    this.send({op:'control',media:this.clock.media,action,position})
   }
   clearTitle() {
     this.publish(lobby())
@@ -122,6 +132,7 @@ export class Party {
     this.phase = 'idle'
     this.attempts = 0
     this.seat = undefined
+    this.shared = this.jump = false
     this.members = []
     this.update(lobby())
     this.message = reason ? Object.hasOwn(messages,reason) ? messages[reason] : messages.offline : ''
@@ -154,7 +165,7 @@ export class Party {
     catch { this.reconnect(); return }
     this.socket = socket
     this.timeout = window.setTimeout(() => socket.close(), this.seat ? 7000 : 75_000)
-    socket.onopen = () => { if (this.socket === socket) this.send(hello) }
+    socket.onopen = () => { if (this.socket === socket) this.send({...hello,shared:true}) }
     socket.onclose = () => {
       if (this.socket !== socket) return
       clearTimeout(this.timeout)
@@ -173,6 +184,8 @@ export class Party {
           clearTimeout(this.timeout)
           this.attempts = 0
           this.lastStatus = undefined
+          this.shared = msg.shared === true
+          this.jump = false
           this.seat = {id:msg.id,code:msg.code,token:msg.token}
           try { sessionStorage.setItem(sessionKey,JSON.stringify(this.seat)) } catch { /* Optional. */ }
           this.update(msg.clock)
@@ -182,11 +195,23 @@ export class Party {
         case 'roster':
           this.members = msg.members
           this.limit = msg.limit
+          this.shared = msg.shared === true
           this.onchange('roster')
           break
+        case 'control':
+          if (this.host && this.shared && msg.media) this.oncontrol(msg)
+          break
         case 'state':
-          this.update({media:msg.media,playing:msg.playing,rate:msg.rate,position:msg.position})
+          // During steady playback, a repeated pre-resume timestamp is not
+          // a new clock origin. Pauses, deliberate seeks and title changes win.
+          if (this.shared && !msg.jump && msg.playing && this.clock.playing &&
+              msg.position <= this.clock.position && msg.rate === this.clock.rate &&
+              msg.media?.type === this.clock.media?.type && msg.media?.id === this.clock.media?.id &&
+              msg.media?.season === this.clock.media?.season && msg.media?.episode === this.clock.media?.episode) break
+          this.jump = msg.jump === true
+          this.update({media:msg.media,playing:msg.playing,rate:msg.rate,position:msg.position,waiting:msg.waiting})
           this.onchange('state')
+          this.jump = false
           break
       }
     }

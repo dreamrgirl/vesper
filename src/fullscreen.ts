@@ -147,7 +147,7 @@ export class BrowserFullscreen {
     else doc.webkitExitFullscreen?.()
   }
 
-  async toggle() {
+  async toggle(keepControls = false) {
     if (this.inline) {
       this.inline = false
       this.changed()
@@ -172,7 +172,9 @@ export class BrowserFullscreen {
     }
     if (this.disposed) return
     const v = this.video
-    if (v.webkitEnterFullscreen || v.webkitSetPresentationMode) {
+    // Video-only fullscreen would remove the shared controls and GPU layer.
+    // Keep the existing landscape view on phones where page fullscreen failed.
+    if (!(keepControls && phone()) && (v.webkitEnterFullscreen || v.webkitSetPresentationMode)) {
       if (!v.readyState) { this.notice('Wait for the video to load, then tap full screen.'); return }
       try {
         this.setNative(true)

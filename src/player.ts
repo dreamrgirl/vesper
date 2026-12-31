@@ -1,22 +1,23 @@
 import * as api from './api.ts'
-import { SoundBoost, boostMode, type Boost } from './sound.ts'
+import { SoundBoost, boostMode, boosting, type Boost } from './sound.ts'
 import { StreamingSession } from './streaming.ts'
 import { audioChoice, type AudioChoice } from './audio.ts'
 import { resolutionLabel } from './quality.ts'
+import { enhancement, Upscaler } from './upscale.ts'
 import { epCode, line, nextEpisode, firstEpisode, sameEpisode, type RemoteTitle, type Episode, type Title } from './catalog.ts'
 import { cueFrame, readSubtitles, type Cue } from './captions.ts'
-import { audioMenu, qualityMenu, playerTitle, captionMenu, controls, episodeMenu, shortcutMenu, speedMenu, speeds, type Menu } from './controls.ts'
+import { audioMenu, soundMenu, effectNames, qualityMenu, segmentLabel, playerTitle, captionMenu, controls, episodeMenu, shortcutMenu, speedMenu, speeds, type Menu } from './controls.ts'
 import { icon, type Icon } from './icons.ts'
 import { FramePreview } from './frames.ts'
 import { BrowserFullscreen } from './fullscreen.ts'
-import type { Party, PartyEvent, PartyMedia } from './party.ts'
+import type { Party, PartyEvent, PartyMedia, Transport } from './party.ts'
 import type { partyControls } from './party-ui.ts'
 import { positionKey, getPosition, setPosition } from './history.ts'
 import { subtitleFiles } from './local.ts'
 import type { Activity } from './viewer.ts'
 import { clamp, clock, read, required, save, spoken } from './utils.ts'
 
-const menus = new Set(['audio','quality','captions','speed','episodes','keys'])
+const menus = new Set(['audio','dialogue','volume','quality','captions','speed','episodes','keys'])
 // Only the locally embedded Windows build implements these two messages.
 interface WindowBridge extends EventTarget {
   postMessage(message: 'vesper:enter' | 'vesper:leave'): void
@@ -43,6 +44,7 @@ export class Player {
   private volume!: HTMLInputElement
   private mediaEvents!: AbortController
   private sound!: SoundBoost
+  private picture!: Upscaler
   private boostPreference = boostMode(read('boost','off'))
   private boostChange = 0
   private abort = new AbortController()
@@ -100,6 +102,10 @@ export class Player {
   private holdForInvite = false
   private restoring = false
   private hostAway = false
+  private catchUpTimer = 0
+  private lastCorrection = -Infinity
+  private lastKeySeek = -Infinity
+  private pendingJump = false
 
   constructor(host: HTMLDialogElement, close: () => void, chooseMedia: (kind: 'file' | 'stream') => void, party: Party, room: ReturnType<typeof partyControls>) {
     this.host = host
@@ -135,6 +141,9 @@ export class Player {
     this.finished = this.scrubbing = this.hover = this.keyboard = false
     this.guestPaused = this.blocked = this.holdForInvite = false
     this.hostAway = false
+    this.lastCorrection = -Infinity
+    this.lastKeySeek = -Infinity
+    this.pendingJump = false
     this.restoring = followRoom && this.party.host
     this.cc = read('cc',true)
     this.track = ''
@@ -201,7 +210,7 @@ export class Player {
           this.el('.loaded').style.width = '0%'
           this.buffer()
           this.party.status('loading')
-          if (this.party.host && !this.restoring) this.sendTime(this.party.position,false)
+          if (this.party.host && !this.restoring) this.sendTime(this.party.position,false,false,true)
         },
         ready: play => {
           this.host.classList.remove('checking-video')
@@ -209,7 +218,7 @@ export class Player {
           this.updateCaptions()
           if (this.party.guest || this.restoring) {
             this.restoring = false
-            this.followClock()
+            this.followClock(true)
           } else if (play && !this.holdForInvite && this.party.phase !== 'reconnecting') this.play()
           else { this.video.pause(); this.buffer(false) }
         },
@@ -326,9 +335,26 @@ export class Player {
   private partyControls() {
     this.host.classList.toggle('in-party',!!this.party.code)
     this.host.classList.toggle('party-guest',this.party.guest)
-    this.seek.disabled = this.party.guest || !Number.isFinite(this.video.duration)
+    this.host.classList.toggle('shared-playback',this.party.shared && !this.hostAway)
+    this.seek.disabled = !this.canSeek || !Number.isFinite(this.video.duration)
     const back = this.party.guest ? 'Leave party and browse' : 'Back to browse'
     this.button('back','back',back)
+  }
+  private get canSeek() {
+    return !this.party.guest || (this.party.shared && this.party.connected && !this.hostAway)
+  }
+  applyControl(request: Transport) {
+    if (!this.party.host || !this.party.connected || !this.matches(request.media) ||
+        this.streaming?.state !== 'ready' || this.scrubbing) return
+    if (request.action === 'seek' && Number.isFinite(request.position)) {
+      this.to(request.position)
+    } else if (request.action === 'play' && this.video.paused) {
+      this.holdForInvite = false
+      this.play()
+    } else if (request.action === 'pause') {
+      this.video.pause()
+      this.reportPlayback()
+    } else this.reportPlayback()
   }
   partyChanged(event: PartyEvent) {
     const v = this.video
@@ -338,11 +364,14 @@ export class Player {
       const away = party.guest && party.members.some(m => m.id === 0 && m.status === 'reconnecting')
       if (this.hostAway !== away) this.notice(away ? 'The host is reconnecting…' : 'Host reconnected')
       this.hostAway = away
+      if (party.shared) this.guestPaused = false
+      this.partyControls()
       return
     }
-    if (event === 'state') { this.followClock(); return }
+    if (event === 'state') { this.followClock(party.jump); return }
     if (event === 'left' && !this.host.classList.contains('in-party')) return
     const guest = this.host.classList.contains('party-guest')
+    clearTimeout(this.catchUpTimer)
     this.partyControls()
     if (event === 'left' || event === 'ended') {
       this.holdForInvite = this.restoring = this.blocked = this.guestPaused = this.hostAway = false
@@ -363,11 +392,11 @@ export class Player {
       party.status(this.holdForInvite ? 'loading' : 'paused')
     } else if (event === 'joined' || event === 'restored') {
       this.restoring = party.host && this.streaming?.state !== 'ready'
-      this.followClock()
+      this.followClock(true)
     }
   }
-  private sendTime(position: number, playing: boolean) {
-    this.party.publish({media:this.media, position, playing, rate:this.video.playbackRate})
+  private sendTime(position: number, playing: boolean, jump = false, waiting = false) {
+    this.party.publish({media:this.media, position, playing, waiting, rate:this.video.playbackRate},jump)
   }
   // Never propagate a guest's buffering or local pause to other viewers.
   private reportPlayback() {
@@ -376,21 +405,51 @@ export class Player {
     const loading = !v.paused && (v.readyState < 3 || v.seeking)
     const playing = !v.paused && !v.ended && !loading && !this.scrubbing
     this.party.status(this.blocked ? 'blocked' : loading ? 'loading' : playing ? 'playing' : 'paused')
-    if (this.party.host && !this.scrubbing) this.sendTime(v.currentTime,playing)
+    if (this.party.host && !this.scrubbing && !v.seeking) {
+      this.sendTime(v.currentTime,playing,this.pendingJump,loading)
+      this.pendingJump = false
+    }
   }
-  private followClock() {
+  private followClock(force = false) {
     const { party, video:v } = this
     const { media, playing, rate } = party.clock
     if (!party.connected || !media || !this.matches(media) || this.streaming?.state !== 'ready') return
     if (v.playbackRate !== rate) v.defaultPlaybackRate = v.playbackRate = rate
-    if (this.guestPaused || this.blocked) return
+    if (this.scrubbing || this.guestPaused) return
+    if (!playing) this.blocked = false
+    if (this.blocked) return
+    clearTimeout(this.catchUpTimer)
     const at = Math.min(party.position,Number.isFinite(v.duration) ? v.duration : Infinity)
     if (!playing && !v.paused) {
       v.pause()
-      if (this.party.guest && !this.hostAway) this.notice('Paused by the host')
+      if (this.party.guest && !this.hostAway) this.notice(party.clock.waiting ? 'Waiting for the host’s video' : 'Party paused')
     }
-    // Avoid repeated keyframe seeks for normal network and decode jitter.
-    if (Math.abs(v.currentTime - at) > (playing ? .8 : .1) && (!v.seeking || !playing)) v.currentTime = at
+    const drift = at - v.currentTime
+    const now = performance.now()
+    // A stall isn't a rewind. The host may keep reporting the same frame
+    // while its decoder refills. Hold a guest that's already past the frame.
+    if (!force && party.clock.waiting && !playing && drift < 0) {
+      this.buffer(false)
+      this.party.status('paused')
+      return
+    }
+    // A delayed playing sample must never rewind a playing guest. Wait for
+    // the room to catch up. Only an explicit seek can replay earlier frames.
+    if (!force && playing && party.shared && drift < -.85) {
+      v.pause()
+      this.catchUpTimer = window.setTimeout(() => this.followClock(),Math.min(4000,-drift * 1000 / rate))
+      return
+    }
+    if (force || !playing) {
+      if (Math.abs(drift) > .1) v.currentTime = at
+      this.lastCorrection = -Infinity
+    } else if ((drift > 1 || !party.shared && drift < -.85) && !v.seeking &&
+        (v.paused || v.readyState >= 3) && now - this.lastCorrection > 7000) {
+      // Give a slower guest time to decode instead of invalidating its
+      // buffer on every heartbeat.
+      this.lastCorrection = now
+      v.currentTime = at
+    }
     if (playing && v.paused && at < v.duration) this.play()
     if (!playing) {
       this.buffer(false)
@@ -402,7 +461,11 @@ export class Player {
   private bindVideo() {
     this.mediaEvents = new AbortController()
     const { signal } = this.mediaEvents
-    this.sound = new SoundBoost(this.video)
+    this.sound = new SoundBoost(this.video,() => this.soundChanged())
+    this.picture = new Upscaler(this.video,enhancement(read('enhance','off')),signal,() => {
+      this.action('quality')?.classList.toggle('on',this.picture.active)
+      if (this.menu === 'quality') this.refreshMenu()
+    })
     this.web.bind(this.video,signal)
     this.events(signal)
   }
@@ -430,9 +493,29 @@ export class Player {
     const track = source ? ' · ' + source.language +
       (source.original === true ? ' · Original' : source.original === false ? ' · Dub' : '') : ''
     const mode = this.sound.mode
-    const effect = mode === 'dialogue' ? ' · Dialogue boost' : mode === 'volume' ? ' · Volume boost' : ''
-    this.action('audio')?.classList.toggle('on',mode !== 'off')
-    this.button('audio','audio',label + track + effect)
+    let summary = ''
+    for (const key of ['dialogue','volume'] as const) {
+      const button = this.action(key)!
+      const active = mode[key] !== 'off'
+      const status = this.sound.interrupted ? 'Suspended' : mode[key] === 'medium' ? 'Medium' : 'High'
+      const name = effectNames[key] + ' booster · ' + (active ? status : 'Off')
+      button.setAttribute('aria-label',name)
+      button.dataset.tip = name
+      button.classList.toggle('on',active && !this.sound.interrupted)
+      button.querySelector('small')!.textContent = active ? status : ''
+      if (active) summary += ' · ' + name
+    }
+    this.action('audio')?.classList.toggle('on',boosting(mode) && !this.sound.interrupted)
+    this.button('audio','audio',label + track + summary)
+  }
+
+  private get soundMenuOpen() {
+    return this.menu === 'audio' || this.menu === 'dialogue' || this.menu === 'volume'
+  }
+
+  private soundChanged() {
+    this.updateAudioButton()
+    if (this.soundMenuOpen) this.refreshMenu()
   }
 
   private async boost(mode: Boost, automatic = false) {
@@ -440,13 +523,11 @@ export class Player {
     const change = ++this.boostChange
     const applied = await sound.set(mode)
     if (this.abort.signal.aborted || this.sound !== sound || change !== this.boostChange) return
-    this.updateAudioButton()
+    this.soundChanged()
     if (applied && !automatic) {
       save('boost',this.boostPreference = mode)
-      if (this.menu !== 'audio') this.notice(mode === 'off' ? 'Sound boost off' :
-        mode === 'dialogue' ? 'Dialogue boost on' : 'Volume boost on')
+      if (!this.soundMenuOpen) this.notice('Dialogue booster · ' + mode.dialogue)
     } else if (!applied && !automatic) this.notice('Sound boost is unavailable for this source.')
-    if (this.menu === 'audio') this.refreshMenu()
   }
 
   private events(signal: AbortSignal) {
@@ -454,9 +535,9 @@ export class Player {
     const listen = <T extends keyof HTMLMediaElementEventMap>(name: T, handler: () => void) =>
       v.addEventListener(name, handler, {signal})
     listen('loadeddata', () => {
-      if (this.boostPreference !== 'off' && this.sound.mode !== this.boostPreference && this.sound.available)
+      if (boosting(this.boostPreference) && this.sound.mode !== this.boostPreference && this.sound.available)
         void this.boost(this.boostPreference,true)
-      if (this.menu === 'audio') this.refreshMenu()
+      this.soundChanged()
     })
     listen('play', () => {
       this.sound.resume()
@@ -467,7 +548,7 @@ export class Player {
       this.button('toggle','pause','Pause (Space)')
       this.wake()
     })
-    listen('playing', () => { this.buffer(false); this.wake(); this.updateCaptions() })
+    listen('playing', () => { this.sound.resume(); this.buffer(false); this.wake(); this.updateCaptions() })
     listen('ratechange', () => this.updateCaptions())
     listen('pause', () => {
       this.button('toggle', 'play','Play (Space)')
@@ -481,10 +562,19 @@ export class Player {
     listen('durationchange', () => this.updateDuration())
     listen('timeupdate', () => {
       this.updateTime()
+      if (this.menu === 'quality') {
+        const label = this.panel.querySelector('.segment-rate')
+        const rate = segmentLabel(this.streaming?.segmentBitrate)
+        if (label && label.textContent !== rate) label.textContent = rate
+      }
       if (performance.now() - this.lastSave > 2500 && !v.paused) this.remember()
     })
     listen('progress', () => this.updateBuffer())
-    listen('seeked', () => { this.buffer(false); this.updateTime() })
+    listen('seeked', () => {
+      if (this.party.host && this.web.native && this.streaming?.state === 'ready') this.pendingJump = true
+      this.buffer(false)
+      this.updateTime()
+    })
     listen('volumechange', () => this.updateVolume())
     listen('ended', () => this.end())
     listen('error', () => { if (this.title.local && !this.title.stream) this.error() })
@@ -527,8 +617,12 @@ export class Player {
     this.host.addEventListener('focusin', () => { if (this.keyboard) this.wake() }, {signal})
     this.host.addEventListener('change', e => {
       const field = e.target as HTMLInputElement
-      if (field.name === 'boost') {
-        void this.boost(boostMode(field.value))
+      if (field.name === 'enhance') {
+        const mode = enhancement(field.value)
+        save('enhance',mode)
+        this.picture.select(mode)
+      } else if (field.name === 'boost-dialogue' || field.name === 'boost-volume') {
+        void this.boost(boostMode({...this.sound.mode,[field.name.slice(6)]:field.value}))
       } else if (field.id === 'sub-file') {
         if (field.files?.[0]) void this.addSubtitles(field.files[0])
         field.value = ''
@@ -544,7 +638,7 @@ export class Player {
       v.muted = v.volume === 0
     }, {signal})
     this.seek.addEventListener('pointerdown', () => {
-      if (this.party.guest) return
+      if (!this.canSeek) return
       this.scrubbing = true
       this.wasPlaying = !v.paused
       v.pause()
@@ -554,7 +648,9 @@ export class Player {
     const done = () => {
       if (!this.scrubbing) return
       this.scrubbing = false
-      if (this.wasPlaying) this.play()
+      if (this.party.guest) this.party.control('seek',v.currentTime)
+      if (this.party.host) this.pendingJump = true
+      if (this.party.guest ? this.party.clock.playing : this.wasPlaying) this.play()
       else this.remember()
       this.reportPlayback()
       this.wake()
@@ -566,7 +662,7 @@ export class Player {
     document.addEventListener('keydown', e => this.key(e), {signal})
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.remember()
-      else { this.updateCaptions(); this.party.refresh() }
+      else { this.sound.resume(); this.updateCaptions(); this.party.refresh() }
     }, {signal})
     window.addEventListener('pagehide', () => this.remember(), {signal})
     window.addEventListener('resize', () => this.layout(), {signal})
@@ -597,10 +693,15 @@ export class Player {
   private toggle() {
     if (this.party.phase === 'reconnecting') return this.notice('Reconnecting to the party…')
     if (this.party.guest) {
+      if (this.hostAway) return this.notice('The host is reconnecting…')
+      if (this.party.shared && !(this.video.paused && this.party.clock.playing)) {
+        this.party.control(this.party.clock.playing ? 'pause' : 'play')
+        return
+      }
       if (!this.party.clock.playing) return this.notice('The host has paused playback')
       if (this.video.paused) {
         this.blocked = this.guestPaused = false
-        this.followClock()
+        this.followClock(true)
       } else {
         this.guestPaused = true
         this.video.pause()
@@ -638,13 +739,16 @@ export class Player {
     else this.el('.end-screen').hidden = false
   }
   private to(seconds: number) {
-    if (this.party.guest) return
-    if (!Number.isFinite(this.video.duration)) return
+    if (!this.canSeek || !Number.isFinite(seconds) || !Number.isFinite(this.video.duration)) return
     if (seconds < this.video.duration) {
       this.finished = false
       this.el('.end-screen').hidden = true
     }
     this.video.currentTime = clamp(seconds, 0, this.video.duration)
+    if (!this.scrubbing) {
+      if (this.party.host) this.pendingJump = true
+      if (this.party.guest) this.party.control('seek',this.video.currentTime)
+    }
     this.updateTime()
     this.wake()
   }
@@ -656,7 +760,7 @@ export class Player {
     const d = this.video.duration
     if (d > 0 && Number.isFinite(d)) {
       this.seek.max = String(d)
-      this.seek.disabled = this.party.guest
+      this.seek.disabled = !this.canSeek
       this.updateTime()
     }
   }
@@ -733,6 +837,7 @@ export class Player {
   }
   private layout() {
     this.host.classList.toggle('sideways',this.web.inline && innerHeight > innerWidth && this.video.videoWidth >= this.video.videoHeight)
+    this.picture.update()
     this.fitCaption()
   }
   private fill(on: boolean) {
@@ -743,7 +848,7 @@ export class Player {
   }
   private fullscreen() {
     if (desktop) desktop.postMessage(this.nativeFullscreen ? 'vesper:leave' : 'vesper:enter')
-    else return this.web.toggle()
+    else return this.web.toggle(this.party.shared || this.picture.active)
   }
   private async pip() {
     if (!document.pictureInPictureEnabled) return
@@ -915,10 +1020,13 @@ export class Player {
           '<button class="season-status" data-do="retry-season">Couldn’t load episodes. Retry</button>'
         break
       case 'audio':
-        this.panel.innerHTML = audioMenu(this.streaming,this.sound.mode,this.sound.available)
+        this.panel.innerHTML = audioMenu(this.streaming,this.sound.mode,this.sound.available,this.sound.interrupted)
+        break
+      case 'dialogue': case 'volume':
+        this.panel.innerHTML = soundMenu(this.menu,this.sound.mode,this.sound.available,this.sound.interrupted)
         break
       case 'quality':
-        this.panel.innerHTML = qualityMenu(this.streaming!)
+        this.panel.innerHTML = qualityMenu(this.streaming,this.picture,this.video)
         break
       case 'captions':
         this.panel.innerHTML = captionMenu({
@@ -969,7 +1077,7 @@ export class Player {
     const button = target.closest<HTMLButtonElement>('button')
     const what = button?.dataset.do ?? ''
     if (this.party.guest && (button?.dataset.action === 'episode' ||
-      ['next','episodes','auto','replay','speed','rewind','forward'].includes(what) || what.startsWith('rate-'))) return
+      ['next','episodes','auto','replay','speed'].includes(what) || what.startsWith('rate-'))) return
     if (this.menu && !this.panel.contains(target) && !menus.has(what)) {
       this.closeMenu()
       if (!button) return
@@ -1028,7 +1136,7 @@ export class Player {
       case 'forward': this.skip(10); break
       case 'replay': this.to(0); this.play(); break
       case 'full': void this.fullscreen(); break
-      case 'fit': this.fill(!this.host.classList.contains('fill')); break
+      case 'fit': this.fill(!this.host.classList.contains('fill')); this.picture.update(); break
       case 'pip': void this.pip(); break
       case 'time': save('elapsed',this.elapsed = !this.elapsed); this.updateTime(); break
       case 'next': {
@@ -1076,11 +1184,19 @@ export class Player {
     const target = e.target as HTMLElement
     const key = e.key.toLowerCase()
     this.sound.resume()
-    if (target.matches('input[name="boost"]') && (key === ' ' || key === 'enter' || key.startsWith('arrow'))) return
-    if (this.party.guest && /^(arrowleft|arrowright|j|l|n|e|home|end|[0-9])$/.test(key)) {
+    if (target.matches('.boost-modes input') && (key === ' ' || key === 'enter' || key.startsWith('arrow'))) return
+    if (this.party.guest && (/^(n|e)$/.test(key) || !this.canSeek && /^(arrowleft|arrowright|j|l|home|end|[0-9])$/.test(key))) {
       e.preventDefault()
-      this.notice('The host controls playback')
+      this.notice(!this.party.shared ? 'The host controls playback' :
+        key === 'n' || key === 'e' ? 'The host chooses episodes' : 'Waiting for the party to reconnect…')
       return
+    }
+    // A held key can repeat several dozen times a second. Keep guest
+    // requests comfortably below the room's message limit.
+    if (this.party.guest && /^(arrowleft|arrowright|j|l|home|end|[0-9])$/.test(key)) {
+      const now = performance.now()
+      if (e.repeat && now - this.lastKeySeek < 250) { e.preventDefault(); return }
+      this.lastKeySeek = now
     }
     if (key === 'tab') {
       this.keyboard = true
@@ -1119,7 +1235,7 @@ export class Player {
         this.flash(this.video.muted ? 'mute' : 'speaker', Math.round(this.video.volume * 100) + '%')
         break
       case 'm': this.mute(); break
-      case 'b': if (!e.repeat) void this.boost(this.sound.mode === 'dialogue' ? 'off' : 'dialogue'); break
+      case 'b': if (!e.repeat) void this.boost({...this.sound.mode,dialogue:this.sound.mode.dialogue === 'off' ? 'medium' : 'off'}); break
       case 'f': void this.fullscreen(); break
       case 'p': void this.pip(); break
       case 'c': this.setCaptions(!this.cc || (!this.track && !this.downloading)); break
@@ -1217,6 +1333,7 @@ export class Player {
     this.noticeTimer = window.setTimeout(() => { el.hidden = true },2300)
   }
   private unload(retry = false) {
+    clearTimeout(this.catchUpTimer)
     this.remember()
     if (!retry && this.title.local && this.title.stream) subtitleFiles.delete(positionKey(this.title,this.ep))
     this.hidePreview()

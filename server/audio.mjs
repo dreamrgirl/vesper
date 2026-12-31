@@ -4,7 +4,7 @@ import { languageCode, languageName, pixels } from './languages.mjs';
 // displace the original, even if its dimensions have not been measured.
 export function orderStreams(streams) {
   const rank = s => s.original === true ? 0 : s.original === false ? 1 : 2;
-  return streams.sort((a,b) => rank(a) - rank(b) || pixels(b) - pixels(a));
+  return streams.sort((a,b) => rank(a) - rank(b) || pixels(b) - pixels(a) || (b.bandwidth || 0) - (a.bandwidth || 0));
 }
 
 export function describeAudio(stream, original) {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isFullHD, resolutionLabel } from '../src/quality.ts'
+import { bitrateSelector, isFullHD, resolutionLabel } from '../src/quality.ts'
 import { isHd, nativeHdMaster, parseMaster } from '../server/quality.mjs'
 
 test('the native filter and the player agree on wide and standard Full HD', () => {
@@ -24,6 +24,19 @@ const cinema='#EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x800,AUDIO="en"
 const full='#EXT-X-STREAM-INF:BANDWIDTH=5900000,RESOLUTION=1920x1080\nhd.m3u8\n'
 const sd='#EXT-X-STREAM-INF:BANDWIDTH=490000,RESOLUTION=854x480\nlow.m3u8\n'
 const unknown='#EXT-X-STREAM-INF:BANDWIDTH=3900000\nunknown.m3u8\n'
+
+test('same-size bitrate selection backs off after two slow samples and recovers with headroom',()=>{
+  const select=bitrateSelector(new Map([['lean',1000],['middle',3000],['rich',6000]]))
+  assert.equal(select('rich',4000,1),undefined)
+  assert.equal(select('rich',4000,1),'middle')
+  for(let n=0;n<4;n++) assert.equal(select('middle',7800,1),undefined)
+  assert.equal(select('middle',9000,1),undefined)
+  assert.equal(select('middle',9000,1),undefined)
+  assert.equal(select('middle',9000,1),'rich')
+  assert.equal(select('rich',6000,2),undefined)
+  assert.equal(select('rich',6000,2),'lean')
+  assert.equal(parseMaster(header+full+sd.replace('490000','9900000')).bandwidth,5900000)
+})
 
 test('native HLS keeps alternate audio, subtitles, signed queries and all Full HD variants', () => {
   const mixed=(header+sd+cinema+unknown+full).replaceAll('\n','\r\n')

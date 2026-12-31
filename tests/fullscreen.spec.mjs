@@ -99,6 +99,29 @@ test('phone fullscreen keeps playback and controls, unlocks on exit and on close
   expect(await page.evaluate(() => window.rotation)).toEqual(['landscape','unlock','landscape','unlock'])
 })
 
+test('video-only phones retain Vesper controls and the enhanced picture in landscape',async ({page})=>{
+  await page.addInitScript(noPageFullscreen)
+  await page.addInitScript(()=>{
+    HTMLVideoElement.prototype.webkitEnterFullscreen=function(){window.usedNative=true}
+  })
+  await open(page)
+  await button(page,'quality').tap()
+  await page.locator('#options [name=enhance][value=natural]').tap()
+  await expect(page.locator('.picture canvas')).toBeVisible()
+  await button(page,'quality').tap()
+  await button(page,'full').tap()
+  await expect(page.locator('#player')).toHaveClass(/sideways/)
+  expect(await page.evaluate(()=>window.usedNative)).toBeUndefined()
+  await expect(button(page,'dialogue')).toBeVisible()
+  await button(page,'fit').tap()
+  await expect(page.locator('.picture canvas')).toHaveCSS('object-fit','cover')
+  await button(page,'forward').tap()
+  await expect.poll(()=>video(page).evaluate(v=>v.currentTime)).toBeGreaterThan(9.9)
+  await expect(page.locator('.picture canvas')).toBeVisible()
+  await button(page,'full').tap()
+  await expect(page.locator('.picture canvas')).toHaveCSS('object-fit','contain')
+})
+
 test('video-only WebKit fullscreen mirrors timed subtitles once and restores the custom renderer', async ({page}) => {
   await page.addInitScript(noPageFullscreen)
   await page.addInitScript(() => {

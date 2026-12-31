@@ -70,9 +70,12 @@ export function partyControls(party: Party) {
     const help = required('#party-help')
     if (party.host) {
       if (!player.open) help.textContent = 'You’re the host. Share the code, then choose a title.'
+      else if (party.shared) help.textContent = 'Everyone can play, pause and seek. You choose titles, episodes and speed.'
       else help.textContent = party.clock.playing ? 'You’re the host. Anyone with the code can join.'
         : 'You’re the host. Press Play when everyone is ready.'
-    } else help.textContent = player.open ? 'The host controls playback. Audio and subtitles are yours to choose.'
+    } else help.textContent = player.open ? party.shared
+      ? 'Everyone can play, pause and seek. Audio and subtitles stay on your device.'
+      : 'This room uses host controls. Audio and subtitles are yours to choose.'
       : 'Waiting for the host to choose a title…'
     required('strong',code).textContent = displayCode(party.code)
     link.hidden = !invite(party.code)

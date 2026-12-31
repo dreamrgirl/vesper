@@ -306,6 +306,7 @@ function start(t: Title, ep?: Episode, restart = false, followRoom = false) {
   viewer?.changed()
 }
 
+party.oncontrol = request => player?.applyControl(request)
 party.onchange = event => {
   const entering = event === 'joined' || event === 'restored'
   if (entering && stream.open) stream.close()

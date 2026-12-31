@@ -42,6 +42,10 @@ const wrongDash = readFileSync(resolve(dir,'manifest.mpd'),'utf8')
   .replace(/bandwidth="\d+" width="1920" height="1080"/,'bandwidth="5000000" width="1920" height="1080"')
   .replace(/bandwidth="\d+" width="640" height="360"/,'bandwidth="800000" width="1920" height="1080"')
 writeFileSync(resolve(dir,'backup.mpd'),wrongDash)
+// Keep the misleading highest-bitrate case separate from tie-break tests.
+const hlsBackup = readFileSync(resolve(dir,'backup.m3u8'),'utf8')
+writeFileSync(resolve(dir,'wrong-high.m3u8'),hlsBackup.replace('2000000','8000000'))
+writeFileSync(resolve(dir,'wrong-high.mpd'),wrongDash.replace('bandwidth="800000"','bandwidth="8000000"'))
 
 // Distinct paths let the tests assert which audio was actually requested,
 // including the very first segment. Both tracks contain generated noise.

@@ -1,5 +1,5 @@
 // Optional browser benchmark. Only local test patterns are served.
-// Run node tests/network.mjs [previous-Vesper.html | --adaptive | --lighter] after npm run build.
+// Run node tests/network.mjs [previous-Vesper.html | --adaptive | --lighter | --same-size] after npm run build.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync,mkdirSync,readFileSync,writeFileSync } from 'node:fs'
@@ -27,32 +27,38 @@ const manifest=readFileSync(file('link-master.m3u8'),'utf8')
 const rates=[...manifest.matchAll(/AVERAGE-BANDWIDTH=(\d+)/g)].map(m=>Number(m[1])/1e6)
 const adaptive=process.argv.includes('--adaptive')
 const lighter=process.argv.includes('--lighter')
-if (lighter && !existsSync(file('light_012.ts'))) {
+const sameSize=process.argv.includes('--same-size')
+const prefix=sameSize ? 'same' : 'link'
+if ((lighter || sameSize) && !existsSync(file('light_012.ts'))) {
   execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-y','-i','link0.m3u8',
     '-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-threads','3','-g','48','-keyint_min','48',
     '-sc_threshold','0','-x264-params','nal-hrd=cbr:force-cfr=1','-b:v','1650k','-minrate','1650k',
     '-maxrate','1650k','-bufsize','1650k','-c:a','copy','-f','hls','-hls_time','2',
     '-hls_playlist_type','vod','-hls_segment_filename','light_%03d.ts','light.m3u8'],{cwd:dir,stdio:'inherit'})
 }
-if (adaptive && !existsSync(file('link-manifest.mpd'))) {
-  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-y','-i','link0.m3u8','-i','link1.m3u8',
+if (sameSize) {
+  const low='#EXT-X-STREAM-INF:BANDWIDTH=1980000,AVERAGE-BANDWIDTH=1800000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"\nlight.m3u8'
+  writeFileSync(file('same-master.m3u8'),manifest.replace(/#EXT-X-STREAM-INF:[^\n]*\nlink1\.m3u8/,low))
+}
+if ((adaptive || sameSize) && !existsSync(file(prefix+'-manifest.mpd'))) {
+  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-y','-i','link0.m3u8','-i',sameSize?'light.m3u8':'link1.m3u8',
     '-map','0:v','-map','1:v','-map','0:a','-c','copy','-tag:v','avc1','-tag:a','mp4a',
-    '-b:v:0','3800k','-b:v:1','650k','-bsf:a','aac_adtstoasc','-f','dash','-seg_duration','2',
-    '-use_template','1','-use_timeline','1','-init_seg_name','link-init-$RepresentationID$.m4s',
-    '-media_seg_name','link-seg-$RepresentationID$-$Number%05d$.m4s','-adaptation_sets','id=0,streams=v id=1,streams=a',
-    'link-manifest.mpd'],{cwd:dir,stdio:'inherit'})
+    '-b:v:0','3800k','-b:v:1',sameSize?'1650k':'650k','-bsf:a','aac_adtstoasc','-f','dash','-seg_duration','2',
+    '-use_template','1','-use_timeline','1','-init_seg_name',prefix+'-init-$RepresentationID$.m4s',
+    '-media_seg_name',prefix+'-seg-$RepresentationID$-$Number%05d$.m4s','-adaptation_sets','id=0,streams=v id=1,streams=a',
+    prefix+'-manifest.mpd'],{cwd:dir,stdio:'inherit'})
 }
 const browser=await chromium.launch({channel:process.env.BROWSER || 'chrome',headless:true})
 const old=process.argv[2]
 const current='release/Vesper.html'
-const builds=lighter ? [['single',current],['lighter',current]] : adaptive ? [['hls',current],['dash',current]] :
+const builds=lighter ? [['single',current],['lighter',current]] : adaptive || sameSize ? [['hls',current],['dash',current]] :
   old ? [['previous',old],['minimum',current]] : [['minimum',current]]
-const seconds=adaptive ? 23 : 12, latency=50
+const seconds=adaptive ? 23 : sameSize ? 15 : 12, latency=50
 const results=[]
 async function measure([mode,html],mbps) {
   const server=await service()
-  const source=mode==='dash' ? {...sources[1],play_url:'/media/link-manifest.mpd'} :
-    {...sources[0],play_url:'/media/link-master.m3u8'}
+  const source=mode==='dash' ? {...sources[1],play_url:'/media/'+prefix+'-manifest.mpd'} :
+    {...sources[0],play_url:'/media/'+prefix+'-master.m3u8'}
   server.config.original=source.language_code
   server.config.resolve=async (_,query)=>{
     if (mode!=='lighter') return {streams:[source],captions:[]}
@@ -111,6 +117,9 @@ async function measure([mode,html],mbps) {
       await throttle(1.6)
       await at(11)
       await throttle(12)
+    } else if (sameSize) {
+      await page.waitForFunction(()=>document.querySelector('#player video')?.currentTime>=6,null,{timeout:20000})
+      await throttle(13)
     }
     await page.waitForFunction(n=>document.querySelector('#player video')?.currentTime>=n,seconds,{timeout:45000})
     const metrics=await page.evaluate(()=>window.measure())
@@ -119,7 +128,13 @@ async function measure([mode,html],mbps) {
       assert.ok(metrics.levels.every(l=>l.height===1080),'resolution dropped below the HD floor')
       assert.ok(metrics.extraMs>=-300,'unexpected playhead jump')
     }
-    const media=server.calls.filter(c=>c.path.endsWith('.ts') || /link-seg-[01]-/.test(c.path))
+    const media=server.calls.filter(c=>c.path.endsWith('.ts') || /(?:link|same)-seg-[01]-/.test(c.path))
+    if (sameSize) {
+      const encodes=media.map(c=>/light_|same-seg-1-/.test(c.path)?'L':'H').join('')
+      console.log(mode,'segment requests (H = rich, L = lean)',encodes)
+      assert.match(encodes,/^H+L+H+/)
+      assert.ok(metrics.levels.length && metrics.levels.every(l=>l.height===1080))
+    }
     const result={mode,mbps,...metrics,firstSegment:media[0]?.path,
       firstIntervalMs:media[1]?.time-media[0]?.time}
     if(adaptive) console.log('Segment requests',media.map(c=>((c.time-media[0].time)/1000).toFixed(1)+'s '+
@@ -129,14 +144,14 @@ async function measure([mode,html],mbps) {
   } finally {await page.close();await server.close()}
 }
 try {
-  console.log('HLS average Mbps',rates,'sample duration',seconds,'seconds')
+  console.log('HLS target Mbps',sameSize ? [rates[0],1.8] : rates,'sample duration',seconds,'seconds')
   const rounds=Number(process.env.VESPER_ROUNDS || 1)
-  for(let round=1;round<=rounds;round++) for (const mbps of lighter ? [3] : adaptive ? [8] : [8,3]) {
+  for(let round=1;round<=rounds;round++) for (const mbps of lighter ? [3] : adaptive ? [8] : sameSize ? [3.1] : [8,3]) {
     const order=round%2 ? builds : [...builds].reverse()
     for(const build of order) {
       results.push({round,...await measure(build,mbps)})
-      const profile=adaptive ? [[0,8],[3,1.6],[11,12]] : undefined
-      const filename=lighter ? 'lighter-network' : adaptive ? 'auto-network' : 'network'
+      const profile=adaptive ? [[0,8],[3,1.6],[11,12]] : sameSize ? [[0,3.1],[6,13]] : undefined
+      const filename=lighter ? 'lighter-network' : adaptive ? 'auto-network' : sameSize ? 'same-size-network' : 'network'
       writeFileSync('.dev/'+filename+'.json',JSON.stringify({seconds,latency,rates,profile,results},null,2))
     }
   }

@@ -25,10 +25,11 @@
 .player-stage { position:absolute; inset:0; background:black; overflow:hidden }
 #player::selection { background: transparent }
 #player button:focus-visible, #player input:focus-visible { outline-offset: 2px }
-.picture, .picture video { inset: 0; width: 100%; height: 100%; position: absolute }
+.picture, .picture video, .picture .enhanced { inset: 0; width: 100%; height: 100%; position: absolute }
 .picture { display: grid; place-items: center; isolation: isolate; background-position: center; background-size: contain; background-repeat: no-repeat }
-.picture video { object-fit: contain; background-color: black }
-.checking-video .picture video { visibility: hidden }
+.picture video, .picture .enhanced { object-fit: contain; background-color: black }
+.picture .enhanced { pointer-events:none }
+.checking-video .picture :is(video,.enhanced) { visibility: hidden }
 .top-tools [data-do="fit"] { display:none }
 .caption-layer {
   position:absolute;
@@ -364,8 +365,28 @@
 }
 #player.unavailable .captions { display:none }
 #options .option-status { padding:12px 22px; color:#bfbfc1; font-size:14px }
-#options .choice small { display:block; color:#b6b6bb; font-weight:450; font-size:13px; margin-top:3px; white-space:normal; overflow-wrap:anywhere }
+#options .choice small, #options .option-status small { display:block; color:#b6b6bb; font-weight:450; font-size:13px; margin-top:3px; white-space:normal; overflow-wrap:anywhere }
 .sound-boost { min-width:0; margin:0; padding:0 21px 13px; border:0 }
+.top-tools .boost-button { flex-shrink:0 }
+.top-tools .boost-button span, .top-tools .boost-button small { display:none }
+@media (min-width:730px) {
+  .top-tools .boost-button {
+    width:auto; padding:0 12px; gap:8px; font-size:14px; font-weight:600;
+    border-radius:9px; background:#1515189c;
+  }
+  .top-tools .boost-button[aria-expanded="true"] { background:#323236 }
+  .top-tools .boost-button span { display:inline }
+  .top-tools .boost-button small:not(:empty) { display:inline; color:#d3d3d6; font-size:12px }
+}
+#options:is(.panel-dialogue,.panel-volume) {
+  top:calc(var(--top) + var(--control) + 10px);
+  bottom:auto;
+  transform-origin:top right;
+  max-height:calc(100% - var(--panel-bottom) - var(--top) - var(--control) - 16px);
+}
+#options:is(.panel-dialogue,.panel-volume) legend { color:white; font-size:18px; font-weight:700 }
+.panel-audio .sound-boost { padding-bottom:6px }
+.panel-audio .sound-boost + .sound-boost { padding-bottom:11px }
 .sound-boost legend { padding:0; font-size:14px; font-weight:550; color:#d0d0d2 }
 .boost-modes { display:flex; background:#09090a; padding:3px; margin:8px 0; border-radius:6px }
 .boost-modes label { position:relative; flex:1; cursor:pointer }
@@ -382,13 +403,14 @@
 @media (hover:hover) { .boost-modes label:hover input:not(:checked) + span { background:#ffffff1c } }
 @media (pointer:coarse) { .boost-modes span { min-height:44px } }
 @media (max-width:410px) {
-  #player.local-player { --control:clamp(36px,calc((100vw - 2 * var(--edge) - 10px) / 7),44px) }
+  #player.local-player { --control:clamp(36px,calc((100vw - 2 * var(--edge) - 10px) / 8),44px) }
   #player.local-player .control-row, #player.local-player .options-row { gap:2px }
 }
 #options .choice svg { flex-shrink:0 }
 #options .choice button span { white-space:normal; overflow-wrap:anywhere }
 #options .choice [aria-pressed="true"] svg { color:white }
-#options.panel-quality { width:min(290px,100% - 2 * var(--edge)) }
+#options.panel-quality { width:min(320px,100% - 2 * var(--edge)) }
+#options .upscale { margin-top:10px }
 .error .cta .action { margin:0 }
 .error .cta { flex-wrap:wrap; justify-content:center }
 @media (max-width:820px) {
@@ -438,7 +460,7 @@
 }
 @media (pointer:coarse) and (orientation:landscape) and (max-height:600px) {
   #player.is-fullscreen [data-do="fit"] { display:inline-flex }
-  #player.fill .picture video { object-fit:cover }
+  #player.fill .picture :is(video,.enhanced) { object-fit:cover }
   #player .captions { --caption:clamp(16px,4.8dvh,25px); bottom:calc(var(--hud) + 8px) }
   #player.quiet .captions { bottom:max(calc(env(safe-area-inset-bottom) + 8px),7.5dvh) }
 }
@@ -469,7 +491,7 @@
   transform:rotate(90deg);
 }
 #player.sideways [data-do="fit"] { display:inline-flex }
-#player.sideways.fill .picture video { object-fit:cover }
+#player.sideways.fill .picture :is(video,.enhanced) { object-fit:cover }
 #player.sideways .caption-layer { inset-inline:max(var(--left),var(--right)) }
 #player.sideways .captions { --caption:clamp(16px,4.8dvw,25px); bottom:calc(var(--hud) + 8px) }
 #player.sideways.quiet .captions { bottom:max(var(--bottom),7.5dvw) }

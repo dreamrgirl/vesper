@@ -1,6 +1,7 @@
 import { captionLabel, type Caption } from './api.ts'
-import type { Boost } from './sound.ts'
+import { boostLevels, type Boost, type Effect } from './sound.ts'
 import type { StreamingSession } from './streaming.ts'
+import type { Upscaler } from './upscale.ts'
 import { resolutionLabel } from './quality.ts'
 import { orderedSources } from './audio.ts'
 import { type Title, type Episode, epCode, nextEpisode } from './catalog.ts'
@@ -8,13 +9,20 @@ import { type Icon, icon } from './icons.ts'
 import { esc } from './utils.ts'
 import { episodeRows, seasonPicker } from './views.ts'
 
-export type Menu = 'audio' | 'quality' | 'episodes' | 'captions' | 'speed' | 'keys'
+export type Menu = 'audio' | 'quality' | 'episodes' | 'captions' | 'speed' | 'keys' | Effect
 export const speeds = [.5, .75, 1, 1.25, 1.5, 1.75, 2]
 export const sizes = ['Small','Medium','Large'] as const
 
 function control(action: string, name: Icon, label: string, menu = false, hidden = false) {
   return `<button class="control" data-do="${action}" aria-label="${label}" data-tip="${label}"${hidden ? ' hidden' : ''}
     ${menu ? 'aria-expanded="false" aria-controls="options"' : ''}>${icon(name)}</button>`
+}
+
+export const effectNames = {dialogue:'Dialogue',volume:'Volume'}
+function boostButton(effect: Effect) {
+  const name = effectNames[effect]
+  return `<button class="control boost-button" data-do="${effect}" aria-label="${name} booster" data-tip="${name} booster"
+    aria-expanded="false" aria-controls="options">${icon(effect)}<span>${name}</span><small></small></button>`
 }
 
 export function playerTitle(t: Title, ep?: Episode) {
@@ -44,6 +52,8 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean) {
     ${control('back','back','Back to browse')}
     <div class="mobile-title">${heading}</div>
     <div class="top-tools">
+      ${boostButton('dialogue')}
+      ${boostButton('volume')}
       <button data-do="fit" aria-label="Fill screen">Fill</button>
       ${t.local ? '' : control('party','people','Watch party')}
       ${control('open','folder','Open video (Ctrl+O)')}
@@ -83,7 +93,7 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean) {
         ${ep ? control('episodes','episodes','Episodes (E)',true) : ''}
         ${control('audio','audio',t.local ? 'Audio (A)' : 'Audio &amp; servers (A)',true)}
         ${control('captions','captions','Subtitles (C)',true)}
-        ${t.local && !t.stream ? '' : control('quality','quality','Video quality (Q)',true)}
+        ${control('quality','quality','Video quality (Q)',true)}
         ${control('speed','speed','Playback speed',true)}
         ${pip ? control('pip','pip','Picture in picture (P)') : ''}
         ${control('full','expand','Full screen (F)')}
@@ -130,17 +140,18 @@ export function captionMenu({local,tracks,selected,on,size,delay,downloading,loa
     </div>`
 }
 
-function soundMenu(mode: Boost, available: boolean) {
+export function soundMenu(effect: Effect, mode: Boost, available: boolean, interrupted: boolean, compact = false) {
   const hint = !available ? 'Boost is unavailable for this source.' :
-    mode === 'dialogue' ? 'Brings voices forward and softens peaks.' :
-    mode === 'volume' ? 'Lifts quiet audio and limits peaks.' : 'No audio processing'
+    interrupted ? 'Audio is suspended. Tap the player to resume.' :
+    effect === 'dialogue' ? 'Brings voices forward and softens background effects.' :
+    'Lifts quiet sounds and limits sudden peaks.'
   return `<fieldset class="sound-boost"${available ? '' : ' disabled'}>
-    <legend>Sound boost</legend>
-    <div class="boost-modes">${(['off','dialogue','volume'] as const).map(value =>
-      '<label><input type="radio" name="boost" data-do="boost-' + value + '" value="' + value + '"' +
-      (value === mode ? ' checked' : '') + '><span>' +
-      ({off:'Off',dialogue:'Dialogue',volume:'Volume'})[value] + '</span></label>').join('')}</div>
-    <p role="status">${hint}</p>
+    <legend>${effectNames[effect]} booster</legend>
+    <div class="boost-modes">${boostLevels.map(value =>
+      '<label><input type="radio" name="boost-' + effect + '" data-do="boost-' + effect + '-' + value + '" value="' + value + '"' +
+      (value === mode[effect] ? ' checked' : '') + '><span>' +
+      ({off:'Off',medium:'Medium',high:'High'})[value] + '</span></label>').join('')}</div>
+    ${compact && (effect === 'dialogue' || available && !interrupted) ? '' : '<p role="status">' + hint + '</p>'}
   </fieldset>`
 }
 
@@ -154,8 +165,8 @@ function providerIssue(code?: string) {
   return 'No source found'
 }
 
-export function audioMenu(session: StreamingSession | undefined, mode: Boost, available: boolean) {
-  const boost = soundMenu(mode,available)
+export function audioMenu(session: StreamingSession | undefined, mode: Boost, available: boolean, interrupted: boolean) {
+  const boost = soundMenu('dialogue',mode,available,interrupted,true) + soundMenu('volume',mode,available,interrupted,true)
   if (!session) return '<h3>Audio</h3>' + boost
   const buttons = orderedSources(session.streams).map(({s,i}) => {
     const selected = session.index === i && session.state !== 'failed'
@@ -186,19 +197,36 @@ export function audioMenu(session: StreamingSession | undefined, mode: Boost, av
     (progress ? '<div role="status">' + progress + '</div>' : buttons ? '' : '<p class="option-status">' + empty + '</p>') + '</div>'
 }
 
-export function qualityMenu(session: StreamingSession) {
-  const fixed = session.qualities
-  const active = session.height
-  const actual = session.actual
-  if (session.isLink && session.current?.kind === 'file') {
-    const label = actual ? resolutionLabel(actual) + ' · ' + actual.width + ' × ' + actual.height : 'MP4'
-    return '<h3>Video quality</h3><p class="option-status">' + label + '<small>This file has one resolution.</small></p>'
+export function segmentLabel(bps?: number) {
+  if (!bps || !Number.isFinite(bps)) return ''
+  return 'Segment · ' + (bps >= 1_000_000 ? (bps/1_000_000).toFixed(1)+' Mbps' : Math.round(bps/1000)+' kbps')
+}
+
+function enhanceMenu(picture: Upscaler) {
+  return `<fieldset class="sound-boost upscale">
+    <legend>On-device upscaling</legend>
+    <div class="boost-modes">${(['off','natural','sharp'] as const).map(value =>
+      '<label><input type="radio" name="enhance" data-do="enhance-' + value + '" value="' + value + '"' +
+      (value === picture.mode ? ' checked' : '') + '><span>' +
+      ({off:'Off',natural:'Natural',sharp:'Sharp'})[value] + '</span></label>').join('')}</div>
+    <p role="status">${esc(picture.description)}</p>
+  </fieldset>`
+}
+
+export function qualityMenu(session: StreamingSession | undefined, picture: Upscaler, video: HTMLVideoElement) {
+  const actual = session ? session.actual : video.videoWidth ? {width:video.videoWidth,height:video.videoHeight} : undefined
+  const title = '<h3>Video quality</h3>'
+  if (!session || session.isLink && session.current?.kind === 'file') {
+    const label = actual ? resolutionLabel(actual) + ' · ' + actual.width + ' × ' + actual.height : 'Video file'
+    return title + '<p class="option-status">' + label + '<small>This file has one resolution.</small></p>' + enhanceMenu(picture)
   }
-  const buttons = fixed.map(q =>
-    option((q.advertised ? 'Up to ' : '') + resolutionLabel(q),'quality-' + q.height,q.height === active)).join('')
-  return '<h3>Video quality</h3><div class="choice">' +
-    (actual ? '<p class="option-status">' + (session.automatic ? 'Auto · ' : 'Playing at ') + resolutionLabel(actual) + ' · ' + actual.width + ' × ' + actual.height + '</p>' : '') +
-    option('Best available','quality-best',session.best,'Prioritizes the highest resolution') +
+  const buttons = session.qualities.map(q =>
+    option((q.advertised ? 'Up to ' : '') + resolutionLabel(q),'quality-' + q.height,q.height === session.height)).join('')
+  return title + '<div class="choice">' +
+    (actual ? '<p class="option-status">' + (session.automatic ? 'Auto · ' : 'Playing at ') + resolutionLabel(actual) + ' · ' + actual.width + ' × ' + actual.height +
+      '<small class="segment-rate">' + segmentLabel(session.segmentBitrate) + '</small></p>' : '') +
+    '</div>' + enhanceMenu(picture) + '<div class="choice">' +
+    option('Best available','quality-best',session.best,'Prefers higher resolution and bitrate') +
     option('1080p minimum','quality-hd',session.minimumHD,'Keeps playback at 1080p or higher') +
     option('Auto','quality-auto',session.automatic,'Adjusts to your connection') + buttons + '</div>'
 }
@@ -219,7 +247,7 @@ export function shortcutMenu(online: boolean) {
     ['Play or pause', 'Space'], ['Skip 10 seconds', '← / →'], ['Volume', '↑ / ↓'],
     ['Mute', 'M'], ['Subtitles', 'C'], ['Full screen', 'F'], ['Episodes', 'E'],
     [online ? 'Audio & servers' : 'Audio','A'], ['Dialogue boost','B'],
-    ...(online ? [['Video quality','Q']] : []),
+    ['Video quality','Q'],
     ['Next episode', 'N'], ['Open file', 'Ctrl O'], ['Go back', 'Esc'],
   ]
   return '<h3>Keyboard shortcuts</h3>' + keys.map(([label,key]) =>

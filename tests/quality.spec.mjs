@@ -73,8 +73,21 @@ test('misleading 1080p HLS and MP4 labels cannot start a 360p picture, the next 
   expect((await played(page)).every(([w,h])=>w===1920 && h===1080)).toBe(true)
 })
 
+for(const [index,ext] of [[0,'m3u8'],[1,'mpd']]) {
+  test(ext+' starts with the higher bitrate at equal resolution and reports measured segments',async({page,server})=>{
+    await start(page,server,[{...sources[index],play_url:'/media/backup.'+ext}])
+    await ready(page)
+    await expect.poll(()=>current(page)).toBeGreaterThan(.4)
+    expect(await dimensions(page)).toEqual([1920,1080])
+    const paths=server.calls.map(c=>c.path)
+    expect(paths).not.toContain(index?'/media/chunk-stream1-00001.m4s':'/media/video1.m3u8')
+    await quality(page)
+    await expect(page.locator('.segment-rate')).toContainText(/\d+ kbps/)
+  })
+}
+
 test('a falsely labelled HLS rendition can fall back to genuine HD on the same server',async({page,server})=>{
-  await start(page,server,[{...sources[0],play_url:'/media/backup.m3u8'}])
+  await start(page,server,[{...sources[0],play_url:'/media/wrong-high.m3u8'}])
   await ready(page)
   await expect.poll(()=>current(page)).toBeGreaterThan(.2)
   const paths=server.calls.map(c=>c.path)
@@ -85,7 +98,7 @@ test('a falsely labelled HLS rendition can fall back to genuine HD on the same s
 })
 
 test('a falsely labelled DASH representation can fall back to genuine HD on the same server',async({page,server})=>{
-  await start(page,server,[{...sources[1],play_url:'/media/backup.mpd'}])
+  await start(page,server,[{...sources[1],play_url:'/media/wrong-high.mpd'}])
   await ready(page)
   await expect.poll(()=>current(page)).toBeGreaterThan(.2)
   const paths=server.calls.map(c=>c.path)

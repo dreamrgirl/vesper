@@ -21,7 +21,8 @@ function timeline(data) {
     media.episode = m.episode;
   }
   // Only catalogue coordinates and a playback clock cross the room boundary.
-  return { media, position: data.position, playing: data.playing, rate: data.rate };
+  return { media, position: data.position, playing: data.playing, rate: data.rate,
+    waiting: !data.playing && data.waiting === true };
 }
 
 function allowed(req, origins) {
@@ -78,7 +79,7 @@ export function attachParties(server, {
 
   function roster(room) {
     broadcast(room, {
-      op: 'roster', limit, members: Array.from(room.members.values(), m => ({
+      op: 'roster', limit, shared: room.host.shared, members: Array.from(room.members.values(), m => ({
         id: m.id, status: m.ws ? m.status : 'reconnecting',
       })),
     });
@@ -88,15 +89,29 @@ export function attachParties(server, {
     const { media, position, playing, rate } = room.clock;
     const running = playing && !!room.host.ws;
     return {
-      op: 'state', media, playing: running, rate,
+      op: 'state', media, playing: running, rate, waiting: room.clock.waiting === true,
       position: running ? position + (now() - room.at + viewer.delay) * rate : position,
     };
   }
 
-  function sync(room) {
+  function sync(room, jump = false) {
     for (const member of room.members.values()) {
-      if (member !== room.host && member.ws) send(member.ws, state(room, member.ws));
+      if (member !== room.host && member.ws) send(member.ws, { ...state(room, member.ws), jump });
     }
+  }
+
+  function control(room, member, msg) {
+    // The host remains the single clock writer. Forward only deliberate
+    // transport commands for this title, never a guest's player events.
+    const media = room.clock.media;
+    if (member === room.host || !member.shared || !room.host.shared || !room.host.ws ||
+        !media || msg.media?.type !== media.type || msg.media.id !== media.id ||
+        msg.media.season !== media.season || msg.media.episode !== media.episode) return;
+    const { action, position } = msg;
+    if (action === 'seek') {
+      if (!Number.isFinite(position) || position < 0 || position > maxTime) return;
+    } else if (action !== 'play' && action !== 'pause') return;
+    send(room.host.ws, { op: 'control', media, action, position: action === 'seek' ? position : undefined });
   }
 
   function end(room, reason) {
@@ -150,11 +165,12 @@ export function attachParties(server, {
       room.members.set(member.token, member);
       if (create) room.host = member;
     }
+    member.shared = msg.shared === true;
     member.ws = ws;
     ws.seat = { room, member };
     send(ws, {
       op: 'joined', code: room.code, token: member.token, id: member.id,
-      clock: state(room, ws),
+      clock: state(room, ws), shared: room.host.shared,
     });
     roster(room);
     if (member === room.host && !create) sync(room);
@@ -215,7 +231,9 @@ export function attachParties(server, {
         if (!clock) return;
         room.clock = clock;
         room.at = now() - ws.delay;
-        sync(room);
+        sync(room, msg.jump === true);
+      } else if (msg.op === 'control') {
+        control(room, member, msg);
       } else if (msg.op === 'refresh') {
         send(ws, state(room, ws));
       }

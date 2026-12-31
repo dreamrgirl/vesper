@@ -79,9 +79,10 @@
 #party-members li span:last-child { font-size:14px; color:var(--sub) }
 #party-leave { font-size:14px; min-height:44px; font-weight:650; color:#ff939c }
 #player.in-party [data-do="open"],
-#player.party-guest :is([data-do="rewind"], [data-do="forward"], [data-do="speed"], [data-do="next"], [data-do="episodes"], .end-screen) { display:none }
-#player.party-guest .timeline input { cursor:default }
-#player.party-guest .timeline { pointer-events:none }
+#player.party-guest :is([data-do="speed"], [data-do="next"], [data-do="episodes"], .end-screen),
+#player.party-guest:not(.shared-playback) :is([data-do="rewind"], [data-do="forward"]) { display:none }
+#player.party-guest:not(.shared-playback) .timeline input { cursor:default }
+#player.party-guest:not(.shared-playback) .timeline { pointer-events:none }
 @media (hover:hover) and (pointer:fine) {
   #party-close:hover, #party-link:hover, #party-share:hover { background:#ffffff21 }
   #party-code:hover svg, #party-leave:hover { color:white }

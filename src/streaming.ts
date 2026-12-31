@@ -1,7 +1,7 @@
 import { dashModule, hlsModule } from './assets.ts'
 import type { SourceStatus, Stream } from './api.ts'
 import type { StreamLink } from './stream-link.ts'
-import { isFullHD, type Dimensions } from './quality.ts'
+import { bitrateSelector, isFullHD, type Dimensions } from './quality.ts'
 import { languageName, pixels } from '../server/languages.mjs'
 import { initialSource, language, orderedSources, trackCode, trackSource, type AudioChoice } from './audio.ts'
 
@@ -54,7 +54,8 @@ export class StreamingSession {
   minimumHD = false
   original = ''
   status?: SourceStatus
-  private upgrade?: {index:number, size:Dimensions, useLower:boolean}
+  private upgrade?: {index:number, size:Dimensions, useLower:boolean, richer:boolean}
+  private segments: {start:number, end:number, bps:number}[] = []
   private lower = new Map<string,Dimensions>()
   private useLower = false
   unsupported?: 'HLS' | 'DASH'
@@ -104,6 +105,17 @@ export class StreamingSession {
   get usingDirect() { return this.activeDirect }
   get current() { return this.streams[this.index] }
   get qualities() { return qualityChoices(this.streams,this.index,this.levels) }
+  // Match a measured segment to the playhead. Download speed and the
+  // advertised maximum of a master playlist are different measurements.
+  get segmentBitrate() {
+    const t = this.video.currentTime
+    return this.segments.find(s => s.start <= t && t < s.end)?.bps
+  }
+  private segment(start: number, duration: number, bytes: number) {
+    if (!Number.isFinite(start) || !(duration > 0 && bytes > 0)) return
+    this.segments.unshift({start,end:start+duration,bps:bytes*8/duration})
+    if (this.segments.length > 64) this.segments.pop()
+  }
   get automatic() { return !(this.pasted && this.current?.kind === 'file') && !this.best && !this.minimumHD && !this.height }
   get audioUnavailable() { return !this.pasted && !!this.streams.length && this.state === 'failed' && !this.streams.some(s => s.original === true) }
   get originalName() { return languageName(this.original) }
@@ -134,7 +146,7 @@ export class StreamingSession {
       }
     }
     // A late upgrade may use a different encode. Keep the current server
-    // available until the replacement actually decodes a larger frame.
+    // available until the replacement passes the decoded resolution check.
     if (streams.length && final && this.best && !this.manualSource && !this.triedLighter &&
         !this.upgrade && !preferred && this.current && (this.state === 'ready' || this.state === 'loading')) {
       const next = initialSource(this.streams)
@@ -142,10 +154,12 @@ export class StreamingSession {
       const currentPixels = this.actual ? pixels(this.actual) : pixels(this.current)
       const kbps = this.engine?.safeThroughputKbps?.()
       const fits = !top?.bandwidth || !kbps || top.bandwidth * Math.max(1,this.video.playbackRate) <= kbps * 1000
+      const richer = !!top && pixels(top) === currentPixels && !!this.current.bandwidth &&
+        (top?.bandwidth ?? 0) > this.current.bandwidth * 1.25
       if (top && top !== this.current && fits && language(top) === this.preferredLanguage &&
-          pixels(top) > currentPixels && !this.attempted.has(this.sourceKey(top))) {
+          (pixels(top) > currentPixels || richer) && !this.attempted.has(this.sourceKey(top))) {
         this.capture()
-        if (this.actual && this.state === 'ready') this.upgrade = {index:this.index,size:this.actual,useLower:this.useLower}
+        if (this.actual && this.state === 'ready') this.upgrade = {index:this.index,size:this.actual,useLower:this.useLower,richer}
         else this.attempted.delete(this.sourceKey(this.current))
         this.useLower = !isFullHD({width:top.width || 0,height:top.height || 0})
         this.attach(next)
@@ -315,6 +329,7 @@ export class StreamingSession {
     this.height = height
     this.unsupported = undefined
     this.actual = undefined
+    this.segments = []
     this.levels = []
     this.attempted.add(this.sourceKey(this.current))
     this.binding = new AbortController()
@@ -426,7 +441,8 @@ export class StreamingSession {
     const verify = () => {
       if (signal.aborted || this.stopped || wrongAudio || v.readyState < 1) return
       const resolution = decoded ?? {width:v.videoWidth,height:v.videoHeight}
-      const noImprovement = this.upgrade && pixels(resolution) <= pixels(this.upgrade.size)
+      const noImprovement = this.upgrade && (pixels(resolution) < pixels(this.upgrade.size) ||
+        !this.upgrade.richer && pixels(resolution) === pixels(this.upgrade.size))
       if (noImprovement || (this.requiresHD && (!resolution.width || !resolution.height || !isFullHD(resolution)))) {
         if (resolution.width && resolution.height) {
           this.recordLower(resolution)
@@ -540,6 +556,8 @@ export class StreamingSession {
       renderTextTracksNatively:false,
     })
     let samples = 0
+    const rates = new Map<number,number>()
+    const select = bitrateSelector(rates)
     this.engine = {
       destroy: () => hls.destroy(),
       safeThroughputKbps: () => samples >= 2 ? hls.bandwidthEstimate * .8 / 1000 : 0,
@@ -556,9 +574,18 @@ export class StreamingSession {
     hls.on(Hls.Events.FRAG_BUFFERED,(_, {frag}) => {
       if (signal.aborted || frag.type !== 'main' || frag.sn === 'initSegment') return
       const {loaded,loading,retry} = frag.stats
+      this.segment(frag.start,frag.duration,loaded)
       const elapsed = loading.end - loading.start
       const rate = !retry && elapsed >= 80 && loaded >= 32768 ? 8000 * loaded / elapsed : 0
       if (rate) samples++
+      if (this.best && frag.level === hls.loadLevel) {
+        const next = select(frag.level,rate,this.video.playbackRate)
+        if (next !== undefined) {
+          hls.loadLevel = next
+          slowRate = 0
+          return
+        }
+      }
       if ((this.minimumHD || (this.best && !this.useLower)) && !this.triedLighter && !this.upgrade) {
         const speed = this.video.playbackRate || 1
         const slow = rate && elapsed * speed > frag.duration * 1100 ? rate / speed : 0
@@ -614,7 +641,7 @@ export class StreamingSession {
         !this.requiresHD || eligible(level.width,level.height))
         .sort((a,b) => Number(b.level.height === this.height) - Number(a.level.height === this.height) ||
           (this.best ? pixels(b.level) - pixels(a.level) : 0) ||
-          Number(!isFullHD(a.level)) - Number(!isFullHD(b.level)) || a.level.bitrate - b.level.bitrate)
+          Number(!isFullHD(a.level)) - Number(!isFullHD(b.level)) || b.level.bitrate - a.level.bitrate)
       const level = this.requiresHD || this.best ? eligibleChoices[rendition] :
         this.height ? choices.find(({level}) => level.height === this.height) : undefined
       if (this.best) for (const {level:variant} of choices) this.recordLower(variant)
@@ -624,6 +651,12 @@ export class StreamingSession {
         return
       }
       if (this.requiresHD && eligibleChoices[rendition + 1]) fallback(rendition + 1)
+      rates.clear()
+      if (level && this.best) for (const item of eligibleChoices.slice(rendition)) {
+        const l = item.level
+        if (l.width === level.level.width && l.height === level.level.height &&
+            l.videoCodec === level.level.videoCodec && l.bitrate > 0) rates.set(item.index,l.bitrate)
+      }
       if (level) hls.startLevel = hls.loadLevel = level.index
       else hls.loadLevel = -1
       const track = matches.find(t => level?.level.audioGroupIds?.includes(t.groupId)) ?? matches[0]
@@ -667,6 +700,8 @@ export class StreamingSession {
     const seed = this.dashStartKbps
     this.dashStartKbps = undefined
     let selectedVideo: string | undefined
+    const rates = new Map<string,number>()
+    const select = bitrateSelector(rates)
     this.engine = {
       destroy: () => dash.destroy(),
       safeThroughputKbps: () => dash.getSafeAverageThroughput('video'),
@@ -678,7 +713,10 @@ export class StreamingSession {
       lastMediaSettingsCachingInfo:{enabled:false},
       saveLastMediaSettingsForCurrentStreamingSession:false,
       abr:{
-        initialBitrate:{video:this.manualHD ? -1 : seed && Number.isFinite(seed) && seed > 0 ? seed : 1000},
+        // dash.js requests its first segment before STREAM_INITIALIZED.
+        // Start Best at the top of the eligible ladder, even on a cold cache.
+        initialBitrate:{video:this.best ? Number.MAX_SAFE_INTEGER : this.manualHD ? -1 :
+          seed && Number.isFinite(seed) && seed > 0 ? seed : 1000},
         limitBitrateByPortal:false,
         autoSwitchBitrate:{video:true},
         throughput:{averageCalculationMode:'throughputCalculationModeDateWeightedHarmonicMean',
@@ -696,10 +734,21 @@ export class StreamingSession {
     // The decoder can reject the initialization segment before STREAM_INITIALIZED.
     // Identify the first downloaded track, then follow actual rendered switches.
     dash.on(MediaPlayer.events.FRAGMENT_LOADING_COMPLETED,({request}) => {
-      if (request?.mediaType !== 'video' || selectedVideo !== undefined) return
-      const media = request as typeof request & {representation?:{id:string}}
+      if (signal.aborted || request?.mediaType !== 'video') return
+      // dash.js 5.3 reports endDate in the loader but its exported type
+      // still calls it requestEndDate. Support both forms.
+      const media = request as typeof request & {representation?:{id:string},endDate?:Date}
       const id = media.representation?.id ?? media.representationId
-      if (id != null) selectedVideo = String(id)
+      if (id != null && selectedVideo === undefined) selectedVideo = String(id)
+      if (request.type !== 'MediaSegment') return
+      const bytes = request.bytesLoaded || request.bytesTotal
+      this.segment(request.startTime,request.duration,bytes)
+      const end = media.endDate ?? request.requestEndDate
+      if (this.best && id != null && end && request.startDate) {
+        const ms = +end - +request.startDate
+        const next = select(String(id),ms >= 80 && bytes >= 32768 ? bytes * 8000 / ms : 0,this.video.playbackRate)
+        if (next !== undefined) dash.setRepresentationForTypeById('video',next,false)
+      }
     })
     dash.on(MediaPlayer.events.QUALITY_CHANGE_RENDERED,({mediaType,newRepresentation}) => {
       if (mediaType === 'video' && newRepresentation) selectedVideo = String(newRepresentation.id)
@@ -717,13 +766,17 @@ export class StreamingSession {
         this.rejectedByManifest = true
         fail()
       } else if (this.manualHD || this.best) {
-        const selected = this.best ? [...representations].sort((a,b) =>
-          pixels(b) - pixels(a) || a.bandwidth - b.bandwidth)[0]
-          : representations.find(rep => rep.height === this.height)
+        const selected = representations.filter(rep => this.best || rep.height === this.height)
+          .sort((a,b) => pixels(b) - pixels(a) || b.bandwidth - a.bandwidth)[0]
         if (selected) {
           // The initial request can precede our selection. Reject the active
           // representation if its decoded dimensions contradict the manifest.
           selectedVideo = String(selected.id)
+          rates.clear()
+          if (this.best) for (const rep of representations) {
+            if (rep.width === selected.width && rep.height === selected.height &&
+                rep.codecs === selected.codecs && rep.bandwidth > 0) rates.set(String(rep.id),rep.bandwidth)
+          }
           dash.updateSettings({streaming:{abr:{autoSwitchBitrate:{video:false}}}})
           dash.setRepresentationForTypeById('video',selected.id,true)
         }

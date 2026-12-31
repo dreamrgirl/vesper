@@ -12,7 +12,10 @@ export function parseMaster(text) {
     const bw = /(?:^|,)\s*BANDWIDTH=(\d+)/.exec(m[1]);
     if (res) {
       const w = Number(res[1]), h = Number(res[2]);
-      if (w * h > width * height) { width = w; height = h; }
+      if (w * h > width * height) { width = w; height = h; bandwidth = 0; }
+      if (w * h < width * height) continue;
+    } else if (height) {
+      continue;
     }
     if (bw) bandwidth = Math.max(bandwidth, Number(bw[1]));
   }

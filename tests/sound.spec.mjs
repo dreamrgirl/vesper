@@ -27,21 +27,36 @@ test('local videos allow one-key dialogue boost, audio presets and a clean bypas
   await ready(page)
   const src=await video(page).evaluate(v=>v.currentSrc)
   await page.keyboard.press('b')
-  await expect.poll(()=>saved(page)).toBe('dialogue')
+  await expect.poll(()=>saved(page)).toEqual({dialogue:'medium',volume:'off'})
   await expect.poll(()=>level(page)).toBeGreaterThan(.00001)
   await page.keyboard.press('a')
   await expect(mode(page,'dialogue')).toBeChecked()
   await expect(page.locator('#options .choice')).toHaveCount(0)
   const at=await current(page)
   await page.keyboard.press('ArrowRight')
-  await expect.poll(()=>saved(page)).toBe('volume')
+  await expect.poll(()=>saved(page)).toEqual({dialogue:'high',volume:'off'})
   await page.keyboard.press('ArrowLeft')
-  await expect.poll(()=>saved(page)).toBe('dialogue')
+  await expect.poll(()=>saved(page)).toEqual({dialogue:'medium',volume:'off'})
   await page.keyboard.press('b')
-  await expect(mode(page,'off')).toBeChecked()
+  await expect(mode(page,'dialogue','off')).toBeChecked()
   await expect.poll(()=>level(page)).toBeGreaterThan(.00001)
   expect(await video(page).evaluate(v=>v.currentSrc)).toBe(src)
   expect(await current(page)-at).toBeLessThan(4)
+})
+
+test('old presets migrate and suspended audio resumes on the next touch',async({page,server})=>{
+  await page.addInitScript(observeMix)
+  await page.addInitScript(()=>localStorage.setItem('vesper.boost','"dialogue"'))
+  await go(page,server.base+'/vesper/')
+  await expect(button(page,'dialogue')).toHaveAccessibleName(/Medium/)
+  await expect.poll(()=>level(page)).toBeGreaterThan(.00001)
+  await page.evaluate(()=>window.testGraphs[0].ctx.suspend())
+  await expect(button(page,'dialogue')).toHaveAccessibleName(/Suspended/)
+  await button(page,'volume').click()
+  await expect(button(page,'dialogue')).toHaveAccessibleName(/Medium/)
+  await mode(page,'volume','high').check()
+  await expect.poll(()=>saved(page)).toEqual({dialogue:'medium',volume:'high'})
+  await expect.poll(()=>level(page)).toBeGreaterThan(.00001)
 })
 
 test('a host denying CORS still gets native playback after switching from a boosted source',async({page,server})=>{
@@ -90,7 +105,7 @@ test('a blocked audio context leaves the player on standard audio and never capt
   expect(await page.evaluate(()=>window.captured)).toBeUndefined()
   expect(await saved(page)).toBe(null)
   await page.keyboard.press('a')
-  await expect(mode(page,'off')).toBeChecked()
+  await expect(mode(page,'dialogue','off')).toBeChecked()
 })
 
 test('the same boost controls fit phone portrait, landscape and small local files',async({browser,server})=>{
@@ -100,22 +115,26 @@ test('the same boost controls fit phone portrait, landscape and small local file
     await go(page,server.base+'/vesper/')
     await button(page,'toggle').tap()
     const checkBounds = async () => {
-      const bounds = await page.locator('.control-row .control:visible, .boost-modes label').evaluateAll(nodes=>
+      const bounds = await page.locator('.chrome .control:visible, .boost-modes label').evaluateAll(nodes=>
         nodes.every(n=>{
           const r=n.getBoundingClientRect()
           return r.left>=0 && r.right<=innerWidth+.1 && r.top>=0 && r.bottom<=innerHeight+.1
         }))
       expect(bounds).toBe(true)
     }
-    for (const [width,height] of [[320,568],[844,390]]) {
+    for (const [width,height] of [[320,568],[844,390],[820,1180],[1180,820]]) {
       await page.setViewportSize({width,height})
-      await button(page,'audio').tap()
-      await mode(page,'dialogue').tap()
-      await expect(mode(page,'dialogue')).toBeChecked()
-      await expect.poll(()=>saved(page)).toBe('dialogue')
+      await button(page,'dialogue').tap()
+      await mode(page,'dialogue','high').tap()
+      await expect(mode(page,'dialogue','high')).toBeChecked()
+      await expect(button(page,'dialogue')).toHaveAccessibleName(/Dialogue booster · High/)
       await checkBounds()
       if (process.env.VESPER_SCREENSHOTS) await page.screenshot({path:'.dev/sound-'+width+'.png'})
-      await button(page,'audio').tap()
+      await button(page,'volume').tap()
+      await mode(page,'volume').tap()
+      await expect.poll(()=>saved(page)).toEqual({dialogue:'high',volume:'medium'})
+      await checkBounds()
+      await button(page,'volume').tap()
       await button(page,'quality').tap()
       await expect(button(page,'quality-auto')).toContainText('Adjusts to your connection')
       if (process.env.VESPER_SCREENSHOTS) await page.screenshot({path:'.dev/sound-quality-'+width+'.png'})
@@ -126,10 +145,11 @@ test('the same boost controls fit phone portrait, landscape and small local file
     await page.locator('#files').setInputFiles(resolve('.dev/media/video.webm'))
     await ready(page)
     await button(page,'audio').tap()
-    await expect(mode(page,'dialogue')).toBeChecked()
+    await expect(mode(page,'dialogue','high')).toBeChecked()
+    await expect(mode(page,'volume')).toBeChecked()
     await checkBounds()
-    await mode(page,'off').tap()
-    await expect.poll(()=>saved(page)).toBe('off')
+    await mode(page,'dialogue','off').tap()
+    await expect.poll(()=>saved(page)).toEqual({dialogue:'off',volume:'medium'})
   } finally { await page.close() }
 })
 
@@ -140,7 +160,8 @@ test('speech tuning lifts quiet detail, limits loud transients and bypasses at u
   await page.addScriptTag({content:script+'\nwindow.testGraph=boostGraph'})
   const measured=await page.evaluate(async()=>{
     const result={}
-    for (const mode of ['off','dialogue','volume']) {
+    const levels = ['off','medium','high']
+    for (const dialogue of levels) for (const volume of levels) {
       const rate=48000
       const ctx=new OfflineAudioContext(2,rate*3,rate)
       const buffer=ctx.createBuffer(2,ctx.length,rate)
@@ -154,7 +175,7 @@ test('speech tuning lifts quiet detail, limits loud transients and bypasses at u
       source.buffer=buffer
       const graph=window.testGraph(ctx)
       source.connect(graph.input)
-      graph.set(mode)
+      graph.set({dialogue,volume})
       source.start()
       const audio=await ctx.startRendering()
       const output=audio.getChannelData(0)
@@ -163,17 +184,21 @@ test('speech tuning lifts quiet detail, limits loud transients and bypasses at u
         const at=arr=>rms(arr.subarray(rate*(t+.4),rate*(t+.9)))
         return 20*Math.log10(at(output)/at(input))
       }
-      result[mode]={bass:gain(0),voice:gain(1),loud:gain(2),peak:output.reduce((p,x)=>Math.max(p,Math.abs(x)),0)}
+      result[dialogue+'_'+volume]={bass:gain(0),voice:gain(1),loud:gain(2),peak:output.reduce((p,x)=>Math.max(p,Math.abs(x)),0)}
     }
     return result
   })
-  expect(measured.off.voice).toBeCloseTo(0,3)
-  expect(measured.off.loud).toBeCloseTo(0,3)
-  expect(measured.dialogue.voice-measured.dialogue.bass).toBeGreaterThan(6)
-  expect(measured.volume.bass).toBeCloseTo(measured.volume.voice,1)
-  for (const boosted of [measured.dialogue,measured.volume]) {
+  expect(measured.off_off.voice).toBeCloseTo(0,3)
+  expect(measured.off_off.loud).toBeCloseTo(0,3)
+  expect(measured.medium_off.voice-measured.medium_off.bass).toBeGreaterThan(6)
+  expect(measured.high_off.voice-measured.high_off.bass).toBeGreaterThan(10)
+  expect(measured.high_off.voice-measured.medium_off.voice).toBeGreaterThan(3)
+  expect(measured.off_high.voice-measured.off_medium.voice).toBeGreaterThan(3)
+  expect(measured.off_high.bass).toBeCloseTo(measured.off_high.voice,1)
+  for (const [key,boosted] of Object.entries(measured)) {
+    if (key==='off_off') continue
     expect(boosted.voice).toBeGreaterThan(4)
     expect(boosted.loud).toBeLessThan(0)
-    expect(boosted.peak).toBeLessThanOrEqual(.951)
+    expect(boosted.peak).toBeLessThanOrEqual(.891)
   }
 })

@@ -66,6 +66,46 @@ test('party clock is host-only, projects late starts and shares no credentials o
   assert.equal(s.parties.stats().rooms,0)
 })
 
+test('shared controls relay only playback intent for the current title to a capable host', async t=>{
+  const s=await fixture(t)
+  const host=await open(s,{op:'create',shared:true})
+  const {code,shared}=await host.take('joined')
+  assert.equal(shared,true)
+  const guest=await open(s,{op:'join',code,shared:true})
+  assert.equal((await guest.take('joined')).shared,true)
+  host.send(clock)
+  await guest.take('state')
+  const intent={op:'control',media:clock.media,action:'seek'}
+  for(const bad of [{position:-1},{position:800000},{position:'2'},{action:'next'},
+      {action:'play',media:{...clock.media,episode:999}},{action:'pause',media:null}])
+    guest.send({...intent,...bad})
+  guest.send({...clock,media:null})
+  guest.send({...intent,position:15,rate:4,url:'private'})
+  assert.deepEqual(await host.take('control'),{...intent,position:15})
+  for (const action of ['pause','play']){
+    guest.send({...intent,action,position:100})
+    assert.deepEqual(await host.take('control'),{...intent,action})
+  }
+  guest.send({op:'refresh'})
+  assert.deepEqual((await guest.take('state')).media,clock.media)
+  host.send({...clock,jump:true,position:14})
+  assert.equal((await guest.take('state')).jump,true)
+  host.send({...clock,playing:false,waiting:true,position:15})
+  assert.equal((await guest.take('state')).waiting,true)
+  host.send({...clock,playing:true,waiting:true,position:15})
+  assert.equal((await guest.take('state')).waiting,false)
+  const legacy=await open(s,{op:'create'})
+  const old=await legacy.take('joined')
+  const visitor=await open(s,{op:'join',code:old.code,shared:true})
+  assert.equal((await visitor.take('joined')).shared,false)
+  legacy.send(clock)
+  await visitor.take('state')
+  visitor.send({...intent,action:'pause'})
+  visitor.send({op:'refresh'})
+  assert.equal((await visitor.take('state')).playing,true)
+  assert.ok(!legacy.messages.some(m=>m.op==='control'))
+})
+
 test('host loss freezes time, reserves the seat and restores the room only with the private token', async t=>{
   const s=await fixture(t,{graceMs:500,size:2})
   const host=await open(s,{op:'create'})

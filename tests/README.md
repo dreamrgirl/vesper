@@ -14,7 +14,9 @@ The suite builds a synthetic moving video with quiet noise in `.dev/media`. It c
 
 [Audio tests](audio.spec.mjs) verify the actual first audio segment with English as the provider default and Korean as the original. The same HLS and DASH checks run in Windows. They use generated noise and separate segment paths for each track. Coverage includes manual switching while paused, late originals, missing labels and HD dubs.
 
-[Quality tests](quality.spec.mjs) check the first media requests, misleading labels, stream changes, delayed HD results, widescreen display and explicit lower-quality playback. A simulated native-only browser checks the choice of HLS URL. [Relay tests](../server/server.test.mjs) check the filtered playlist over HTTP. These tests do not exercise the iOS system decoder.
+[Quality tests](quality.spec.mjs) check the first media requests, equal-resolution bitrate selection, measured segment rates, misleading labels, stream changes, delayed HD results, widescreen display and explicit lower-quality playback. A simulated native-only browser checks the choice of HLS URL. [Relay tests](../server/server.test.mjs) check the filtered playlist over HTTP. These tests do not exercise the iOS system decoder.
+
+[On-device upscaling tests](upscale.spec.mjs) render a generated chart with WebGL 2, compare flat colors and edge contrast to the original and verify the decoded dimensions stay unchanged. The suite covers seeking, resizing, captions, saved preferences, unsupported devices, context loss and dropped frames.
 
 [Viewer tests](viewers.spec.mjs) cover first entry, name edits, same-browser tabs, name collisions between browsers, active and paused playback, tracker outages and privacy for local media. [Reader tests](../server/presence.test.mjs) check access control, CORS, ordering, cleanup and capacity. Use `owner/build.ps1 -Verify` on Windows to render the desktop view with sample names and no network access.
 
@@ -46,7 +48,7 @@ The Windows test also pairs the real executable with a separate mobile-sized Chr
 
 Chrome and WebView2 also verify that a provider denial leaves the original playing in Vesper. Browser tests cover older API responses, rejected embed pages, retrying and native controls with an HLS fixture labelled VidFast. The server tests use a fake browser to verify immediate cleanup after HTTP errors and navigation failures.
 
-The main suite checks eight separate viewers, full rooms, links, code entry, lobby transitions, disconnects, host reload, speed, episodes, local pause, captions, server switching, phone fullscreen, and a deliberately stalled stream. The server test runs the production HTTP and WebSocket entrypoint against synthetic providers. It holds a segment open until eight clients have each read the leading bytes and verifies that exactly one upstream request was made.
+The main suite checks eight separate viewers, full rooms, links, code entry, lobby transitions, disconnects, host reload, speed, episodes, shared playback controls, delayed clocks after resume, captions, server switching, phone fullscreen and a deliberately stalled stream. The server test runs the production HTTP and WebSocket entrypoint against synthetic providers. It holds a segment open until eight clients have each read the leading bytes and verifies that exactly one upstream request was made.
 
 Use `node tests/capture.mjs desktop mobile` for deterministic UI checks or omit the sizes to exercise all reference viewports. `node tests/performance.mjs` measures startup and time to playback on the fixture. Those times describe this machine and test service only.
 
@@ -55,6 +57,7 @@ Use `node tests/capture.mjs desktop mobile` for deterministic UI checks or omit 
 After building, run the following optional Chrome tests. They generate local HLS and DASH signals at 1080p and 360p. No live providers are involved. Set `$env:VESPER_ROUNDS='3'` to repeat each case three times.
 
 - `node tests/network.mjs --adaptive` selects Auto, reduces the connection from 8 to 1.6 Mbps at three seconds and restores it to 12 Mbps at eleven seconds. It checks the decoded picture drops to 360p and returns to 1080p on both engines.
+- `node tests/network.mjs --same-size` uses two encodes of the same 1080p pattern on each engine. It verifies that Best available starts on the higher bitrate, switches to a lighter copy on a slow link and returns to the higher one when the link recovers.
 - `node tests/network.mjs --lighter` compares a single Full HD source with an additional lower-bitrate Full HD copy under a steady 3 Mbps limit. The second copy appears after 2.4 seconds. The elapsed time beyond actual video progress includes reconnection time.
 - `node tests/network.mjs` measures startup and buffering for the best available original at 8 and 3 Mbps. Supply a previous standalone HTML build as an argument to compare versions.
 

@@ -12,7 +12,7 @@ export function audioChoice(s: Stream): AudioChoice {
 export function orderedSources(streams: Stream[]) {
   const rank = (s: Stream) => s.original === true ? 0 : s.original === false ? 1 : 2
   return streams.map((s,i) => ({s,i})).sort(({s:a},{s:b}) =>
-    rank(a) - rank(b) || pixels(b) - pixels(a))
+    rank(a) - rank(b) || pixels(b) - pixels(a) || (b.bandwidth ?? 0) - (a.bandwidth ?? 0))
 }
 
 // Preserve a deliberate selection within a series. A new title always
