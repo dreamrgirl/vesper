@@ -11,6 +11,8 @@ const embedded = {
 const font = 'data:font/woff2;base64,' + await read('sans.woff2','base64')
 
 let html = await read('index.html')
+// Home Screen metadata references hosted files that do not accompany the portable player.
+html = html.replace(/<link rel="(?:manifest|apple-touch-icon)"[^>]*>/g, '')
 const script = /<script\b[^>]*\bsrc="([^"]+)"[^>]*><\/script>/
 const style = /<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"[^>]*>/
 if (!script.test(html) || !style.test(html)) throw Error('Unexpected Vite build structure')

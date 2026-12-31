@@ -459,7 +459,7 @@
   #player.stream-player .control-row, #player.stream-player .options-row { gap:2px }
 }
 @media (pointer:coarse) and (orientation:landscape) and (max-height:600px) {
-  #player.is-fullscreen [data-do="fit"] { display:inline-flex }
+  #player:is(.is-fullscreen,.is-landscape) [data-do="fit"] { display:inline-flex }
   #player.fill .picture :is(video,.enhanced) { object-fit:cover }
   #player .captions { --caption:clamp(16px,4.8dvh,25px); bottom:calc(var(--hud) + 8px) }
   #player.quiet .captions { bottom:max(calc(env(safe-area-inset-bottom) + 8px),7.5dvh) }

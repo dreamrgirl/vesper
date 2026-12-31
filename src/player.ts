@@ -6,7 +6,7 @@ import { resolutionLabel } from './quality.ts'
 import { enhancement, Upscaler } from './upscale.ts'
 import { epCode, line, nextEpisode, firstEpisode, sameEpisode, type RemoteTitle, type Episode, type Title } from './catalog.ts'
 import { cueFrame, readSubtitles, type Cue } from './captions.ts'
-import { audioMenu, soundMenu, effectNames, qualityMenu, segmentLabel, playerTitle, captionMenu, controls, episodeMenu, shortcutMenu, speedMenu, speeds, type Menu } from './controls.ts'
+import { audioMenu, soundMenu, effectNames, qualityMenu, segmentLabel, playerTitle, captionMenu, controls, episodeMenu, fullscreenMenu, shortcutMenu, speedMenu, speeds, type Menu } from './controls.ts'
 import { icon, type Icon } from './icons.ts'
 import { FramePreview } from './frames.ts'
 import { BrowserFullscreen } from './fullscreen.ts'
@@ -836,9 +836,10 @@ export class Player {
   }
   private updateFull() {
     const full = this.nativeFullscreen || this.web.active
-    this.host.classList.toggle('is-fullscreen',full)
+    this.host.classList.toggle('is-fullscreen',full && !this.web.inline)
+    this.host.classList.toggle('is-landscape',this.web.inline)
     this.action('full')!.hidden = !desktop && !this.web.available
-    this.button('full',full ? 'shrink' : 'expand', full ? 'Exit full screen (F)' : 'Full screen (F)')
+    this.button('full',full ? 'shrink' : 'expand', this.web.inline ? 'Exit landscape view (F)' : full ? 'Exit full screen (F)' : 'Full screen (F)')
     if (!full) this.fill(false)
     this.layout()
     if (this.web.native) this.updateCaptions()
@@ -855,9 +856,10 @@ export class Player {
     button.textContent = on ? 'Fit' : 'Fill'
     button.setAttribute('aria-label',on ? 'Fit entire picture' : 'Fill screen')
   }
-  private fullscreen() {
+  private async fullscreen() {
     if (desktop) desktop.postMessage(this.nativeFullscreen ? 'vesper:leave' : 'vesper:enter')
-    else return this.web.toggle(this.party.shared || this.picture.active || this.room.call.active)
+    else if (this.menu === 'full') this.closeMenu()
+    else if (await this.web.toggle(!!this.party.code || this.picture.active || this.room.call.active) === 'choose') this.openMenu('full')
   }
   private async pip() {
     if (!document.pictureInPictureEnabled) return
@@ -1023,6 +1025,9 @@ export class Player {
     if (!this.menu) return
     this.panel.className = 'panel-' + this.menu
     switch (this.menu) {
+      case 'full':
+        this.panel.innerHTML = fullscreenMenu(this.room.call.active)
+        break
       case 'episodes':
         this.panel.innerHTML = episodeMenu(this.title,this.ep!,this.season,this.autoplay)
         if (this.failedSeasons.has(this.season)) this.el('.ep-rows').innerHTML =
@@ -1085,6 +1090,7 @@ export class Player {
     const target = e.target as HTMLElement
     const button = target.closest<HTMLButtonElement>('button')
     const what = button?.dataset.do ?? ''
+    if (this.menu === 'full' && what === 'full') { this.closeMenu(); return }
     if (this.party.guest && (button?.dataset.action === 'episode' ||
       ['next','episodes','auto','replay','speed'].includes(what) || what.startsWith('rate-'))) return
     if (this.menu && !this.panel.contains(target) && !menus.has(what)) {
@@ -1145,6 +1151,8 @@ export class Player {
       case 'forward': this.skip(10); break
       case 'replay': this.to(0); this.play(); break
       case 'full': void this.fullscreen(); break
+      case 'video-full': this.closeMenu(); this.web.enterVideo(); break
+      case 'landscape': this.closeMenu(); this.web.enterLandscape(); break
       case 'fit': this.fill(!this.host.classList.contains('fill')); this.picture.update(); break
       case 'pip': void this.pip(); break
       case 'time': save('elapsed',this.elapsed = !this.elapsed); this.updateTime(); break

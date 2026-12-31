@@ -9,7 +9,7 @@ import { type Icon, icon } from './icons.ts'
 import { esc } from './utils.ts'
 import { episodeRows, seasonPicker } from './views.ts'
 
-export type Menu = 'audio' | 'quality' | 'episodes' | 'captions' | 'speed' | 'keys' | Effect
+export type Menu = 'audio' | 'quality' | 'episodes' | 'captions' | 'speed' | 'keys' | 'full' | Effect
 export const speeds = [.5, .75, 1, 1.25, 1.5, 1.75, 2]
 export const sizes = ['Small','Medium','Large'] as const
 
@@ -103,6 +103,15 @@ export function controls(t: Title, ep: Episode | undefined, pip: boolean) {
   <section id="options" aria-label="Player options" hidden></section>
   <div class="notice" role="status" hidden></div>
   <input type="file" accept=".vtt,.srt,text/vtt,application/x-subrip" hidden id="sub-file">`
+}
+
+export function fullscreenMenu(inCall: boolean) {
+  return `<h3>Full screen</h3>
+    <div class="choice">
+      <button data-do="video-full"><span>Video full screen<small>Hides Vesper controls${inCall ? ' and cameras. Your mic and camera can stay on' : ' and upscaling'}.</small></span>${icon('expand')}</button>
+      <button data-do="landscape"><span>Vesper landscape<small>Keep Vesper controls${inCall ? ' and cameras' : ''}. Safari’s bars may stay visible.</small></span>${icon('video')}</button>
+    </div>
+    <p class="option-status">For Vesper without Safari’s address bar, tap Share → Add to Home Screen, enable Open as Web App, then launch Vesper from its icon.</p>`
 }
 
 function option(name: string, action: string, selected: boolean, description?: string) {

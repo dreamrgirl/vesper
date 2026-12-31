@@ -30,6 +30,7 @@ const template = `
       <p>Only people in this room can join. Direct calls can share your IP address with them.</p>
       ${button('with-mic','Join with microphone','mic','Join with microphone')}
       ${button('listen','Listen only','audio','Listen only')}
+      <p class="call-route" hidden></p>
     </div>
     <div data-view="modes">
       <strong>Microphone</strong>
@@ -180,6 +181,12 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
     join.disabled = !party.connected
     find('[data-call="join"] span').textContent = call.count ? 'Join call · ' + call.count : 'Join call'
     find('[data-call="with-mic"] span').textContent = call.mode === 'hold' ? 'Join with push to talk' : 'Join with full mic'
+    const route = find('.call-route')
+    route.hidden = !call.releaseIdleMic
+    control('listen').hidden = call.releaseIdleMic && call.mode === 'hold'
+    if (call.releaseIdleMic) route.textContent = call.mode === 'hold'
+      ? 'The mic opens only while you hold it. Wait for green before speaking.'
+      : 'Listen only keeps the mic off. Using the mic can change your device’s volume.'
     const message = call.error || (call.blocked ? 'Tap to hear the call.' :
       call.trouble ? 'Call can’t connect. This network may need a relay.' : '')
     alert.hidden = !message

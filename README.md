@@ -89,7 +89,9 @@ The [Home screen](docs/screens/home.jpg), [Series page](docs/screens/series.jpg)
 
 Tap the picture to reveal the controls, then tap the corners at the bottom right. Vesper requests landscape for wide videos where the phone allows it. In landscape, **Fill** crops the edges to fill the display and **Fit** restores the whole picture. The choice carries over to the next episode until you leave fullscreen.
 
-On iPhones that only support video fullscreen, Safari supplies the controls and caption styling. Vesper passes the selected subtitles and timing adjustment to the system player. Exit fullscreen to change servers or episodes. In a restricted browser that refuses both fullscreen modes, Vesper can turn the picture and controls sideways inside the visible page. The browser bars may remain visible.
+On iPhones where Safari only supports video fullscreen, a party or active upscaling gives you two options. **Video full screen** uses the system player with the selected subtitles and timing adjustment. Vesper buttons and camera bubbles disappear until you exit. Your microphone and camera can stay on. **Vesper landscape** turns the page sideways and retains the controls, but Safari’s bars can remain visible.
+
+To keep the Vesper controls without Safari’s address bar, open Vesper in Safari, tap **Share → Add to Home Screen**, enable **Open as Web App** if shown, then tap **Add**. Launch from the Vesper icon and enter the party code there. The system status area may still appear.
 
 ## Shortcuts
 

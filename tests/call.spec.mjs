@@ -46,7 +46,7 @@ const joinCall = async (p,withMic=true) => {
   await ctl(p,'join').click()
   await ctl(p,withMic?'with-mic':'listen').click()
   await expect(ctl(p,'mic')).toBeVisible()
-  if(withMic) await expect.poll(()=>p.evaluate(()=>window.captures.length)).toBeGreaterThan(0)
+  if(withMic && await ctl(p,'mic').getAttribute('data-mode')==='open') await expect.poll(()=>micOn(p)).toBe(true)
 }
 
 async function stats(p) {
@@ -145,11 +145,11 @@ test('live voice, camera, push-to-talk and active video survive home and player 
     await ctl(tablet,'modes').tap()
     await snapshot(tablet,'mic-mode')
     await ctl(tablet,'open').tap()
-    expect(await micOn(tablet)).toBe(true)
+    await expect.poll(()=>micOn(tablet)).toBe(true)
     await ctl(tablet,'mic').tap()
     expect(await micOn(tablet)).toBe(false)
     await ctl(tablet,'mic').tap()
-    expect(await micOn(tablet)).toBe(true)
+    await expect.poll(()=>micOn(tablet)).toBe(true)
     await ctl(host,'modes').click()
     await ctl(host,'settings').click()
     await ctl(host,'light').click()
@@ -203,6 +203,94 @@ test('live voice, camera, push-to-talk and active video survive home and player 
     await leave(host)
     for(const p of pair) await expect.poll(()=>p.evaluate(()=>window.captures.every(t=>t.readyState==='ended'))).toBe(true)
   }finally{await close()}
+})
+
+test('phone call releases mic between presses, keeps receiving audio and offers real WebKit fullscreen',async({browser})=>{
+  test.setTimeout(60000)
+  const {host,code,add,close}=await group(browser)
+  try {
+    const phone=await add({isMobile:true,hasTouch:true,viewport:{width:390,height:715}},code)
+    await phone.evaluate(()=>{
+      Object.defineProperty(navigator,'audioSession',{value:{type:'auto'}})
+      Object.defineProperty(document,'fullscreenEnabled',{value:false})
+      Object.defineProperty(document,'webkitFullscreenEnabled',{value:false})
+      HTMLVideoElement.prototype.webkitEnterFullscreen=function(){
+        window.nativeTaps=(window.nativeTaps||0)+Number(navigator.userActivation.isActive)
+        this.dispatchEvent(new Event('webkitbeginfullscreen'))
+      }
+    })
+    const route=()=>phone.evaluate(()=>navigator.audioSession.type)
+    const live=()=>phone.evaluate(()=>window.captures.filter(t=>t.readyState==='live').map(t=>t.kind))
+    await joinCall(host)
+    await back(phone)
+    await back(host)
+    await play(host)
+    await expect.poll(()=>film(phone).evaluate(v=>v.currentTime)).toBeGreaterThan(.2)
+    await joinCall(phone)
+    await expect.poll(()=>connections(phone)).toEqual(['connected'])
+    expect(await live()).toEqual([])
+    expect(await route()).toBe('playback')
+    // A quick release while Safari is asking for permission must not keep
+    // a late microphone alive or leave playback in recording mode.
+    await phone.evaluate(()=>{
+      const get=navigator.mediaDevices.getUserMedia
+      navigator.mediaDevices.getUserMedia=async options=>{
+        navigator.mediaDevices.getUserMedia=get
+        await new Promise(resolve=>window.grantMic=resolve)
+        return get(options)
+      }
+    })
+    await phone.keyboard.down('v')
+    await expect(ctl(phone,'mic')).toHaveAccessibleName(/Waiting/)
+    await phone.keyboard.up('v')
+    await phone.evaluate(()=>window.grantMic())
+    await expect.poll(()=>phone.evaluate(()=>window.captures.map(t=>t.readyState))).toEqual(['ended'])
+    expect(await route()).toBe('playback')
+    await ctl(phone,'camera').tap()
+    await expect(faces(host)).toHaveCount(1)
+    await ctl(host,'modes').click()
+    await ctl(host,'open').click()
+    await expect.poll(()=>energy(phone)).toBeGreaterThan(0)
+    for (let i=0;i<2;i++) {
+      const before=await energy(host)
+      await phone.keyboard.down('v')
+      await expect.poll(()=>micOn(phone)).toBe(true)
+      expect(await route()).toBe('play-and-record')
+      await expect.poll(()=>energy(host)).toBeGreaterThan(before+.001)
+      await phone.keyboard.up('v')
+      expect(await live()).toEqual(['video'])
+      expect(await route()).toBe('playback')
+    }
+    await ctl(phone,'modes').tap()
+    await ctl(phone,'open').tap()
+    await expect.poll(()=>micOn(phone)).toBe(true)
+    await ctl(phone,'mic').tap()
+    expect(await live()).toEqual(['video'])
+    expect(await route()).toBe('playback')
+    const received=await energy(phone)
+    await expect.poll(()=>energy(phone)).toBeGreaterThan(received+.001)
+    if (await phone.locator('#player').evaluate(el=>el.classList.contains('quiet'))) await phone.touchscreen.tap(95,215)
+    await button(phone,'full').tap()
+    await expect(phone.locator('#options')).toContainText('Add to Home Screen')
+    await expect(phone.locator('#player')).not.toHaveClass(/sideways/)
+    await button(phone,'video-full').tap()
+    expect(await phone.evaluate(()=>window.nativeTaps)).toBe(1)
+    await expect(button(phone,'full')).toHaveAccessibleName(/Exit full screen/)
+    await film(phone).dispatchEvent('webkitendfullscreen')
+    await expect(faces(phone)).toHaveCount(1)
+    await expect(button(phone,'full')).toHaveAccessibleName(/^Full screen/)
+    await phone.evaluate(()=>Object.defineProperty(navigator,'standalone',{value:true}))
+    await button(phone,'full').tap()
+    await expect(phone.locator('#player')).toHaveClass(/sideways/)
+    await expect(ctl(phone,'mic')).toBeVisible()
+    expect(await phone.evaluate(()=>window.nativeTaps)).toBe(1)
+    await button(phone,'full').tap()
+    await ctl(phone,'modes').tap()
+    await ctl(phone,'leave').tap()
+    expect(await live()).toEqual([])
+    expect(await route()).toBe('auto')
+    expect(await film(phone).evaluate(v=>v.paused)).toBe(false)
+  } finally { await close() }
 })
 
 test('pin above movie uses only letterbox space and follows the local screen and episode',async({browser})=>{
@@ -382,7 +470,7 @@ test('touch call controls fit phones and tablets, release off-target and protect
     await button(phone,'full').tap()
     await expect.poll(()=>phone.evaluate(()=>!!document.fullscreenElement)).toBe(false)
     await phone.keyboard.down('v')
-    expect(await micOn(phone)).toBe(true)
+    await expect.poll(()=>micOn(phone)).toBe(true)
     await phone.evaluate(()=>window.dispatchEvent(new Event('blur')))
     expect(await micOn(phone)).toBe(false)
     await phone.keyboard.up('v')

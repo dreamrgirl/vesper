@@ -1,0 +1,10 @@
+{
+  "name": "Vesper",
+  "short_name": "Vesper",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#050505",
+  "theme_color": "#050505",
+  "icons": [{ "src": "vesper.png", "sizes": "256x256", "type": "image/png" }]
+}

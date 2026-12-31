@@ -147,6 +147,31 @@ export class BrowserFullscreen {
     else doc.webkitExitFullscreen?.()
   }
 
+  get standalone() {
+    return !!Reflect.get(navigator,'standalone') || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches
+  }
+
+  // Must run directly from the user's tap. Native fullscreen owns the
+  // entire display, so arbitrary page overlays cannot follow the video.
+  enterVideo() {
+    const v = this.video
+    if (!v.readyState) { this.notice('Wait for the video to load, then tap full screen.'); return }
+    try {
+      this.setNative(true)
+      if (v.webkitEnterFullscreen) v.webkitEnterFullscreen()
+      else v.webkitSetPresentationMode!('fullscreen')
+    } catch {
+      this.setNative(false)
+      this.notice('Video full screen is unavailable for this source.')
+    }
+  }
+
+  enterLandscape() {
+    this.inline = true
+    this.changed()
+    if (!this.standalone) this.notice('Landscape view · Browser controls may stay visible')
+  }
+
   async toggle(keepControls = false) {
     if (this.inline) {
       this.inline = false
@@ -172,23 +197,13 @@ export class BrowserFullscreen {
     }
     if (this.disposed) return
     const v = this.video
-    // Video-only fullscreen would remove the shared controls and GPU layer.
-    // Keep the existing landscape view on phones where page fullscreen failed.
-    if (!(keepControls && phone()) && (v.webkitEnterFullscreen || v.webkitSetPresentationMode)) {
-      if (!v.readyState) { this.notice('Wait for the video to load, then tap full screen.'); return }
-      try {
-        this.setNative(true)
-        if (v.webkitEnterFullscreen) v.webkitEnterFullscreen()
-        else v.webkitSetPresentationMode!('fullscreen')
-        return
-      } catch { this.setNative(false) }
+    if (v.webkitEnterFullscreen || v.webkitSetPresentationMode) {
+      if (keepControls && this.standalone) return this.enterLandscape()
+      if (keepControls) return 'choose'
+      return this.enterVideo()
     }
-    if (phone()) {
-      // Restricted in-app browsers can still use every pixel of their viewport.
-      this.inline = true
-      this.changed()
-      this.notice('Landscape view · Browser controls may stay visible')
-    } else this.notice('Full screen isn’t available in this window.')
+    if (phone()) this.enterLandscape()
+    else this.notice('Full screen isn’t available in this window.')
   }
 
   destroy() {

@@ -5,12 +5,21 @@ export type TalkMode = 'hold' | 'open'
 export type Camera = {seat:number, track:MediaStreamTrack, local:boolean}
 const modes = () => ({home:'open',movie:'hold'} as const)
 
+// Safari chooses a page-wide audio route. Never force playback while a
+// microphone is needed, and leave device/output selection to the OS.
+type Session = {type:string}
+function audioSession(): Session | undefined {
+  try { return Reflect.get(navigator,'audioSession') } catch { return undefined }
+}
+
 export class PartyCall {
   private readonly party: Party
   private readonly peers = new Map<string,CallPeer>()
   private address = ''
   private ice: RTCIceServer[] = []
   private mic?: MediaStreamTrack
+  readonly releaseIdleMic = navigator.maxTouchPoints > 0 && (matchMedia('(pointer: coarse)').matches || !!audioSession())
+  private previousSession?: string
   private lens?: MediaStreamTrack
   private choice: Record<'home'|'movie',TalkMode> = modes()
   private open = false
@@ -42,6 +51,19 @@ export class PartyCall {
     return this.party.calls && window.isSecureContext && typeof RTCPeerConnection === 'function'
   }
   get mode() { return this.choice[this.movie ? 'movie' : 'home'] }
+  private get wantsMic() { return this.mode === 'hold' ? this.held : this.open }
+
+  private routeAudio(recording: boolean) {
+    if (!this.releaseIdleMic) return
+    const session = audioSession()
+    if (!session) return
+    try {
+      if (this.active) this.previousSession ??= session.type
+      const type = this.active ? recording ? 'play-and-record' : 'playback' : this.previousSession
+      if (type && session.type !== type) session.type = type
+    } catch { /* The device may manage routing itself. */ }
+    if (!this.active) this.previousSession = undefined
+  }
   get talking() { return !!this.mic?.enabled && !this.mic.muted }
   get cameraOn() { return !!this.lens }
   get count() { return this.party.members.filter(m => m.call).length }
@@ -104,8 +126,10 @@ export class PartyCall {
     if (!this.active || !this.party.connected || (kind === 'audio' ? this.microphonePending : this.cameraPending)) return
     const audio = kind === 'audio'
     const generation = this.generation
-    if (audio) this.microphonePending = true
-    else this.cameraPending = true
+    if (audio) {
+      this.microphonePending = true
+      this.routeAudio(true)
+    } else this.cameraPending = true
     this.error = ''
     this.changed()
     try {
@@ -122,7 +146,8 @@ export class PartyCall {
         })
       })
       const track = stream.getTracks().find(t => t.kind === kind)
-      if (generation !== this.generation || !this.active || !track) {
+      if (generation !== this.generation || !this.active || !track ||
+          (audio && this.releaseIdleMic && !this.wantsMic)) {
         stream.getTracks().forEach(t => t.stop())
         return
       }
@@ -153,18 +178,26 @@ export class PartyCall {
     }
   }
 
-  private remove(track: MediaStreamTrack) {
+  private detach(track: MediaStreamTrack) {
     track.onended = track.onmute = track.onunmute = null
     track.stop()
     if (track === this.mic) { this.mic = undefined; this.open = this.held = false }
     else if (track === this.lens) this.lens = undefined
     for (const peer of this.peers.values()) peer.update(track.kind as 'audio'|'video')
+  }
+
+  private remove(track: MediaStreamTrack) {
+    this.detach(track)
     this.publish()
   }
 
   private publish() {
     const enabled = !!this.address && this.active && !document.hidden && !this.paused
-    if (this.mic) this.mic.enabled = enabled && (this.mode === 'hold' ? this.held : this.open)
+    // A disabled capture track can still keep phones in call mode. Stop it
+    // on mute/release without disconnecting remote audio or the camera.
+    if (this.releaseIdleMic && this.mic && !this.wantsMic) this.detach(this.mic)
+    if (this.mic) this.mic.enabled = enabled && this.wantsMic
+    this.routeAudio(!!this.mic || (this.microphonePending && this.wantsMic))
     if (this.lens) this.lens.enabled = enabled
     const camera = enabled && !!this.lens && !this.lens.muted
     if (this.address && this.advertised !== camera) {
@@ -181,7 +214,8 @@ export class PartyCall {
     this.choice = modes()
     this.open = withMic && this.mode === 'open'
     this.enrol()
-    if (withMic) void this.capture('audio')
+    if (withMic && (this.open || !this.releaseIdleMic)) void this.capture('audio')
+    else this.routeAudio(false)
     this.changed()
   }
 
@@ -271,8 +305,9 @@ export class PartyCall {
     this.held = this.open = this.active = this.paused = false
     this.microphonePending = this.cameraPending = false
     this.error = ''
-    if (this.mic) this.remove(this.mic)
-    if (this.lens) this.remove(this.lens)
+    if (this.mic) this.detach(this.mic)
+    if (this.lens) this.detach(this.lens)
+    this.routeAudio(false)
     this.changed()
   }
 }
