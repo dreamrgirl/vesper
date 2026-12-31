@@ -6,6 +6,9 @@ playwright-report/
 *.log
 .vite/
 .dev/
+.env
+.env.*
+!.env.example
 release/
 public/engines/
 server/.subcache/

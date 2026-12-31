@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { cloudflareTurn } from './cloudflare-turn.mjs';
+import { cloudflareTurn, turnixTurn } from './managed-turn.mjs';
 
 // Each call enrolment has a fresh address. It is unrelated to the private
 // room resume token. Old offers cannot reach a rejoined or replaced seat.
@@ -11,11 +11,13 @@ export function callService(send, roster, {
   stun = process.env.PARTY_STUN_URLS ?? 'stun:stun.l.google.com:19302',
   turn = process.env.PARTY_TURN_URLS ?? '',
   secret = process.env.PARTY_TURN_SECRET,
-  cloudflare,
+  turnix, cloudflare,
 } = {}) {
   const stunUrls = list(stun, /^stuns?:./);
   const turnUrls = list(turn, /^turns?:./);
-  const relay = cloudflareTurn(cloudflare);
+  // Select one provider at startup. Never switch to paid Cloudflare traffic
+  // when a Turnix account runs out of its free allowance.
+  const relay = turnixTurn(turnix) ?? cloudflareTurn(cloudflare);
 
   function iceServers(id) {
     const servers = [];
@@ -31,7 +33,7 @@ export function callService(send, roster, {
   }
 
   function reset(member) {
-    if (member.turnUser) void relay.revoke(member.turnUser);
+    if (member.turnUser) void relay.revoke?.(member.turnUser);
     member.turnUser = member.joining = member.call = undefined;
     member.camera = false;
   }
@@ -50,7 +52,7 @@ export function callService(send, roster, {
       const server = await relay.issue();
       // A leave, reconnect or room closure can race the HTTP response.
       if (member.joining !== id) {
-        if (server) void relay.revoke(server.username);
+        if (server) void relay.revoke?.(server.username);
         return;
       }
       if (server) {

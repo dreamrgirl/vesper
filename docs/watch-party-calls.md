@@ -25,15 +25,18 @@ The existing WebSocket handles room membership, session descriptions and network
 
 ### Network configuration
 
-For Cloudflare, the two TURN key values below are the only new settings. The existing watch party clients already understand the server response.
+The existing watch party clients support Turnix, Cloudflare and self-hosted coturn. Only the backend needs a new deployment.
 
-1. Open [Cloudflare Realtime → TURN Server](https://dash.cloudflare.com/?to=/:account/realtime/turn) and create a TURN key named `vesper`. Copy its ID and the [one-time secret](https://developers.cloudflare.com/realtime/turn/generate-credentials/). No account-wide API token is needed.
-2. In the Render dashboard, open the Vesper backend and choose **Environment → Edit**. Add the first two variables in the table. Keep the secret out of Git, client settings, screenshots and chat.
+1. For Turnix, activate the Vesper project in [Projects](https://turnix.io/app/project). Go to [API Tokens](https://turnix.io/app/project/tokens), choose **Create new API Token** and copy the token when it appears.
+2. In the Render dashboard, open the Vesper backend and choose **Environment → Edit**. Add only `TURNIX_API_TOKEN` with the value from step 1. Keep it out of Git, client settings, screenshots and chat.
 3. Choose **Save only**. When rooms are empty, choose **Manual Deploy → Deploy latest commit**. A backend redeploy ends active rooms. See [Render environment variables](https://render.com/docs/configure-environment-variables).
-4. Join a fresh call. The server requests a temporary credential for each caller. WebRTC still prefers a direct path. A successful direct call alone does not prove that TURN works. To verify the deployment, run `node tests/turn-live.mjs` from the project root with Chrome installed. This creates a temporary room on the live Vesper service and requests a Cloudflare relay address without sending a movie, camera or microphone feed.
+4. Join a fresh call. WebRTC still prefers a direct path. To verify a relay is available, run `node tests/turn-live.mjs` from the project root with Chrome installed. This creates a temporary room on the live Vesper service and requests a relay address without sending a movie, camera or microphone feed. The output names the provider.
+
+Turnix takes precedence over Cloudflare whenever its token is set. Vesper requests a separate temporary credential per caller with a 12-hour lifetime to cover the longest room. Only the lifetime is sent in the request body. Turnix selects a region based on the backend location. If the [free allowance runs out](https://turnix.io/docs/concepts/usage-limits), the server waits five minutes before trying Turnix again. Direct calling remains available. No Cloudflare requests are made while Turnix is selected.
 
 | Render environment variable | Purpose |
 | --- | --- |
+| `TURNIX_API_TOKEN` | Turnix project API token. This is the only variable needed for Turnix. |
 | `TURN_KEY_ID` | Cloudflare TURN key ID (`uid`). |
 | `TURN_KEY_API_TOKEN` | The full secret of that same TURN key. Only the backend needs it. |
 | `PARTY_STUN_URLS` | Comma-separated STUN URLs. Defaults to `stun:stun.l.google.com:19302`. An empty value disables STUN for local tests. |
@@ -42,9 +45,9 @@ For Cloudflare, the two TURN key values below are the only new settings. The exi
 
 The STUN service helps peers discover how to reach each other. Some mobile, school and corporate networks require a [TURN relay](https://webrtc.org/getting-started/turn-server). Without one, **Retry** can recover from a brief interruption but cannot guarantee connectivity across those networks. A call failure leaves the movie and playback controls available.
 
-Cloudflare credentials expire after 12 hours at most. The server also requests revocation when a caller leaves, disconnects or changes sessions. A request that takes longer than 2.5 seconds or fails leaves the existing ICE configuration available. After an error, the server waits 15 seconds before trying Cloudflare again. A caller can leave and rejoin the call to try again. Missing keys leave direct calling enabled.
+The server limits managed relay credential requests to 20 per network address per minute. A request that takes longer than 2.5 seconds or fails leaves the existing ICE configuration available. After errors other than Turnix quota exhaustion, the server waits 15 seconds before trying the provider again. A caller can leave and rejoin the call to try again. Missing keys leave direct calling enabled.
 
-The server limits Cloudflare credential requests to 20 per network address per minute. Anyone who can create a room can request a temporary credential. This limit does not cap spending. Monitor usage in Cloudflare. [Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/) includes 1,000 GB of shared monthly egress, then $0.05 per GB. Remove both key settings and redeploy to disable Cloudflare TURN. If the secret leaks, revoke the key in Cloudflare.
+For Cloudflare instead, leave `TURNIX_API_TOKEN` unset and create a [Cloudflare TURN key](https://developers.cloudflare.com/realtime/turn/generate-credentials/). Enter its ID and secret in the two Cloudflare variables above. Cloudflare credentials expire after 12 hours at most. The server also requests revocation when a caller leaves, disconnects or changes sessions. Anyone who can create a room can request a temporary credential. The request limit does not cap spending. Monitor usage in Cloudflare. [Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/) includes 1,000 GB of shared monthly egress, then $0.05 per GB. Remove both key settings and redeploy to disable Cloudflare TURN. If the secret leaks, revoke the key in Cloudflare.
 
 For self-hosted coturn instead, use `PARTY_TURN_URLS` and `PARTY_TURN_SECRET` with the [coturn shared-secret mechanism](https://github.com/coturn/coturn/wiki/turnserver). Leave those unset for Cloudflare alone.
 

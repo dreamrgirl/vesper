@@ -113,7 +113,7 @@ export async function service(partyOptions) {
   })
   // Local fixtures must never contact a real TURN account from the environment.
   const parties=attachParties(server,{...partyOptions,callOptions:{
-    cloudflare:{keyId:'',token:''}, ...partyOptions?.callOptions,
+    cloudflare:{keyId:'',token:''}, turnix:{token:''}, ...partyOptions?.callOptions,
   }})
   server.listen(0,'127.0.0.1')
   await once(server,'listening')

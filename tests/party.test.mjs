@@ -214,6 +214,63 @@ const relayResponse=username=>Response.json({iceServers:[
 ]},{status:201})
 const callOn={op:'call',active:true},callOff={op:'call',active:false}
 
+test('Turnix uses a server-only token and sends only browser-compatible relay credentials to each caller',async t=>{
+  const requests=[]
+  const urls=['turn:ap-south.turnix.io:3478?transport=udp','turn:ap-south.turnix.io:3478?transport=tcp',
+    'turns:ap-south.turnix.io:443?transport=tcp']
+  const s=await fixture(t,{callOptions:{stun:'',turn:'',turnix:{token:'private-turnix',request:async(url,options)=>{
+    requests.push({url,options})
+    return Response.json({iceServers:[
+      {urls:['stun:stun.turnix.io:3478']},
+      {username:'caller-'+requests.length,credential:'temporary-'+requests.length,
+        urls:[...urls,'turns:ap-south.turnix.io:443?transport=udp','turn:ap-south.turnix.io.invalid:3478?transport=udp'],
+        metadata:'never-forward'},
+    ]})
+  }}}})
+  const host=await open(s,{op:'create'})
+  const {code}=await host.take('joined')
+  const guest=await open(s,{op:'join',code})
+  await guest.take('joined')
+  assert.equal(requests.length,0)
+  for(const [index,client] of [host,guest].entries()){
+    client.send(callOn)
+    const ready=await client.take('call-ready')
+    assert.deepEqual(ready.ice,[{urls,username:'caller-'+(index+1),credential:'temporary-'+(index+1)}])
+    const {url,options}=requests[index]
+    assert.equal(url,'https://turnix.io/api/v1/credentials/ice')
+    assert.equal(options.method,'POST')
+    assert.equal(options.redirect,'error')
+    assert.deepEqual(options.headers,{Authorization:'Bearer private-turnix','Content-Type':'application/json'})
+    assert.deepEqual(JSON.parse(options.body),{ttl:43200})
+  }
+  guest.send(callOff)
+  guest.send({op:'refresh'})
+  await guest.take('state')
+  host.send({op:'leave'})
+  await guest.take('ended')
+  assert.equal(requests.length,2)
+  assert.doesNotMatch(JSON.stringify([host.messages,guest.messages]),/temporary-|private-turnix|never-forward/)
+})
+
+test('Turnix quota and invalid tokens leave direct calls available without switching to Cloudflare',async t=>{
+  for(const status of [429,401]){
+    let turnix=0,cloudflare=0
+    const s=await fixture(t,{callOptions:{stun:'stun:example.org:3478',turn:'',
+      turnix:{token:'test-only',request:async()=>{turnix++;return new Response('private error',{status})}},
+      cloudflare:{keyId:'id',token:'unused',request:async()=>{cloudflare++;return relayResponse('unused')}},
+    }})
+    const host=await open(s,{op:'create'})
+    await host.take('joined')
+    for(let i=0;i<2;i++){
+      host.send(callOn)
+      assert.deepEqual((await host.take('call-ready')).ice,[{urls:['stun:example.org:3478']}])
+      host.send(callOff)
+    }
+    assert.equal(turnix,1)
+    assert.equal(cloudflare,0)
+  }
+})
+
 test('Cloudflare TURN issues private per-caller credentials and revokes on departure and room end',async t=>{
   const requests=[]
   const s=await fixture(t,cloudOptions(async (url,options)=>{
