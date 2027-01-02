@@ -2,7 +2,7 @@ import { withTimeout } from './cache.mjs';
 
 // Do not let an arbitrary exception, upstream URL or response body leak into
 // cached results shared by multiple viewers.
-const issueCode = /^(?:http_[45]\d\d|busy|timeout|browser_unavailable|navigation_failed|player_error|no_source)$/;
+const issueCode = /^(?:http_[45]\d\d|busy|timeout|browser_unavailable|navigation_failed|verification_error|player_error|no_source)$/;
 
 // One browser at a time across the service. Rotate between titles after
 // each provider, sharing a job with everyone watching the same episode.

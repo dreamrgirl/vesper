@@ -81,6 +81,7 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
         if (i === 0) return {streams:[],issue:'http_403'};
         if (i === 1) return {streams:[],issue:'https://private.invalid/path?token=secret'};
         if (i === 2) return {streams:[],issue:'timeout'};
+        if (i === 3) return {streams:[],issue:'verification_error'};
         if (i === 6) return {streams:[],issue:'http_429'};
         return {streams:[]};
       }
@@ -219,7 +220,7 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
     assert.equal(progress.source_status.issues.iMovies,'http_403');
     assert.ok(!JSON.stringify(progress).includes('secret'));
   }
-  assert.deepEqual((await get(denied)).source_status.issues,{iMovies:'http_403',Movy:'timeout',VixSrc:'http_429'});
+  assert.deepEqual((await get(denied)).source_status.issues,{iMovies:'http_403',Movy:'timeout',Kaizoku:'verification_error',VixSrc:'http_429'});
   assert.deepEqual(hits,Array(9).fill(1));
   assert.deepEqual((await get(watch+'&after=9')).streams,[]);
   assert.equal((await fetch(api+watch+'&after=-1')).status,400);

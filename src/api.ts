@@ -278,7 +278,7 @@ export function resolution(data: Json, titleLanguage?: string): Resolution {
   const issues = object(state.issues)
   const failures = unavailable.flatMap(name => {
     const code = string(issues[name])
-    return /^(?:http_[45]\d\d|busy|timeout|browser_unavailable|navigation_failed|player_error|no_source)$/.test(code) ? [[name,code]] : []
+    return /^(?:http_[45]\d\d|busy|timeout|browser_unavailable|navigation_failed|verification_error|player_error|no_source)$/.test(code) ? [[name,code]] : []
   })
   const status = Array.isArray(state.pending) ? {
     checked:positive(state.checked) ?? 0, pending:names(state.pending), unavailable,

@@ -26,7 +26,7 @@ test('new providers report their own refusals and stay inside Vesper',async({pag
   server.config.resolve=()=>({
     streams:[low,extra('iMovies',{kind:'iframe',play_url:'/watch/1'})],
     source_status:{...status(9,['iMovies','Cinejoy','Movy','Kaizoku'],names),issues:{
-      iMovies:'http_429',Cinejoy:'browser_unavailable',Movy:'busy',Kaizoku:'navigation_failed',
+      iMovies:'http_429',Cinejoy:'browser_unavailable',Movy:'busy',Kaizoku:'verification_error',
     }},
   })
   await open(page,server)
@@ -36,7 +36,7 @@ test('new providers report their own refusals and stay inside Vesper',async({pag
   await expect(providers.filter({hasText:'Request limit reached'})).toContainText('iMovies')
   await expect(providers.filter({hasText:'Server browser unavailable'})).toContainText('Cinejoy')
   await expect(providers.filter({hasText:'Server busy'})).toContainText('Movy')
-  await expect(providers.filter({hasText:'Provider unavailable'})).toContainText('Kaizoku')
+  await expect(providers.filter({hasText:'Provider verification failed'})).toContainText('Kaizoku')
   await expect(menu(page).locator('[data-do^=source-]')).toHaveCount(1)
   await expect(page.locator('#player a,iframe,object,embed')).toHaveCount(0)
   expect(paths(server)).not.toContain('/watch/1')

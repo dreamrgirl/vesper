@@ -170,6 +170,7 @@ function providerIssue(code?: string) {
   if (code === 'timeout') return 'Request timed out'
   if (code === 'busy') return 'Server busy'
   if (code === 'browser_unavailable') return 'Server browser unavailable'
+  if (code === 'verification_error') return 'Provider verification failed'
   if (code === 'navigation_failed' || code === 'player_error' || code?.startsWith('http_')) return 'Provider unavailable'
   return 'No source found'
 }
