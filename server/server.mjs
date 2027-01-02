@@ -386,12 +386,16 @@ async function api(req, res, url) {
     return json(res, 200, data);
   }
 
-  if (p === '/api/browse') {
+  if (p === '/api/browse' || p === '/api/anime') {
     const type = url.searchParams.get('type') === 'tv' ? 'tv' : 'movie';
-    const page = url.searchParams.get('page') || 1;
-    const d = await tmdb(`/discover/${type}`, { sort_by: 'popularity.desc', page, 'vote_count.gte': 50 });
+    const page = Number(url.searchParams.get('page') || 1);
+    if (!Number.isInteger(page) || page < 1 || page > 500) return json(res, 400, {error:'Invalid page'});
+    const filters = p === '/api/anime'
+      ? { with_genres: 16, with_original_language: 'ja', include_adult: false }
+      : { 'vote_count.gte': 50 };
+    const d = await tmdb(`/discover/${type}`, { sort_by: 'popularity.desc', page, ...filters });
     const items = (d.results || []).map((r) => mapItem({ ...r, media_type: type }));
-    return json(res, 200, { items, page: Number(page), pages: d.total_pages || 1 });
+    return json(res, 200, { items, page, pages: Math.min(500,d.total_pages || 1) });
   }
 
   if (p === '/api/title') {

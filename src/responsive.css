@@ -30,6 +30,11 @@
   .feature::after { background: linear-gradient(0deg,var(--base),#09090966 22%,transparent 44%),linear-gradient(90deg,#060606de,#06060692 36%,#05050512 71%) }
   .summary { text-shadow: 0 1px 5px #000e }
 }
+@media (max-width: 1080px) {
+  #header .open-file span { display:none }
+  #header .open-file { width:38px }
+  #header:has(.expanded) nav { display:none }
+}
 @media (max-width: 870px) {
   .feature .episode-code { display:none }
   .shelf { --columns: 3 }
@@ -51,7 +56,7 @@
   #header { flex-wrap: wrap; align-content: flex-start; gap: 0; height: calc(var(--top) + 35px); background-image: linear-gradient(#050505b8,transparent) }
   #header .brand, .actions { height: var(--top); flex: none }
   .brand .wordmark { width: 84px }
-  nav { order: 3; width: 100%; justify-content: flex-start; gap: clamp(20px,6.3vw,50px) }
+  nav { order: 3; width: 100%; justify-content: space-between; gap: 6px }
   nav button { font-size: 14px; min-height: 34px; text-shadow: 0 2px 5px black }
   #header:has(.expanded) { height: var(--top); flex-wrap: nowrap; background-color: #090909 }
   #header:has(.expanded) .brand { display: none }
@@ -98,7 +103,7 @@
 }
 @media (max-width: 390px) {
   .detail-text .episode-code { display:none }
-  nav { gap: 5.8vw }
+  nav button { font-size:clamp(12px,3.65vw,14px) }
   .feature .cta { font-size: 14px }
   .feature .action { padding: 0 1em }
   .feature .meta { font-size:12px }

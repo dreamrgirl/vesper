@@ -138,8 +138,8 @@ export async function home(signal: AbortSignal) {
   }
   return {hero,rows,restored}
 }
-export async function browse(type: MediaType, page: number, signal: AbortSignal) {
-  const data = await json('browse',{type,page},signal)
+export async function browse(type: MediaType, page: number, signal: AbortSignal, catalogue: 'browse'|'anime' = 'browse') {
+  const data = await json(catalogue,{type,page},signal)
   return {items: titles(data.items).filter(t => t.type === type), page, pages: positive(data.pages) ?? page}
 }
 export async function search(q: string, signal: AbortSignal) {
@@ -219,6 +219,7 @@ export interface Resolution {
 const providers: Record<string,string> = {
   vidlink:'VidLink',vidrock:'VidRock',vidcore:'VidCore',opensubtitles:'OpenSubtitles',
   vidfast:'VidFast',videasy:'Videasy',vixsrc:'VixSrc',vidspark:'VidSpark',rivestream:'RiveStream',
+  imovies:'iMovies',cinejoy:'Cinejoy',movy:'Movy',kaizoku:'Kaizoku',
 }
 function provider(name: string) {
   const key = name.toLowerCase()

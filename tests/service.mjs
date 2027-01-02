@@ -14,6 +14,8 @@ const title = (type,id,name) => ({
 })
 const series = Array.from({length:10},(_,i)=>title('tv',i+1,i ? 'Test series ' + (i+1) : 'Season Test'))
 const movies = Array.from({length:9},(_,i)=>title('movie',i+1,i ? 'Test film ' + (i+1) : 'Feature Test'))
+const anime = (type,page) => Array.from({length:page==='2'?1:3},(_,i)=>title(type,page==='2'?599:500+i+(type==='tv'?0:50),
+  (page==='2'?'Anime next ':'Anime ')+(type==='tv'?'series ':'film ')+(i+1)))
 export const sources = [
   {key:'one',kind:'hls',server:'North',providerName:'VidRock',width:1920,height:1080,language:'English',language_code:'en',original:true,play_url:'/media/master.m3u8?token=abc%2Bdef',url:'https://upstream.invalid/video'},
   {key:'two',kind:'dash',server:'East',providerName:'VidLink',width:1920,height:1080,language:'Tamil',language_code:'ta',original:false,play_url:'/media/manifest.mpd',url:'https://upstream.invalid/dash'},
@@ -70,12 +72,16 @@ export async function service(partyOptions) {
         return json({page:Number(q.get('page')),pages:2,items:q.get('page')==='2'
           ? [title(q.get('type'),77,'Next page')] : tv ? series : movies})
       }
+      if (p==='/api/anime') {
+        const type=q.get('type'), page=q.get('page')
+        return json({page:Number(page),pages:2,items:anime(type,page)})
+      }
       if (p==='/api/search') return json(await config.search(q.get('q')))
       if (p==='/api/title') {
         if (config.metadataDelay) await pause(config.metadataDelay)
         const type=q.get('type'), id=Number(q.get('id'))
         const t = (type==='tv'?series:movies).find(t=>t.id===id) ?? title(type,id,'Lookup result')
-        return json({...t,original_language:config.original,genres:['Drama'],runtime:type==='movie'?95:null,
+        return json({...t,original_language:id>=500?'ja':config.original,genres:['Drama'],runtime:type==='movie'?95:null,
           seasons:type==='tv'?[{n:1,episodes:4,name:'Season 1'},{n:2,episodes:4,name:'Season 2'}]:[]})
       }
       if (p==='/api/season') {

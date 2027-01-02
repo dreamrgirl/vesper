@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `/api/home` | None | `hero` and `rows[{title,items}]` |
 | `/api/browse` | `type`, `page` | `items`, `pages` |
+| `/api/anime` | `type=tv` or `type=movie`, `page` | Japanese-language animation by popularity, with `items`, `page` and `pages`. Each item keeps its TMDB type and ID. |
 | `/api/search` | `q` | `results` |
 | `/api/title` | `type`, `id` | Item with genres, runtime, `original_language` and `seasons[{n,name,episodes}]` |
 | `/api/season` | `id`, `n` | `episodes[{n,title,overview,still,runtime}]` |

@@ -8,7 +8,9 @@ npm ci && npm run build:web        # site  -> dist/
 cd server && npm ci && npm start   # api   -> http://localhost:8787 (serves dist/ too)
 ```
 
-The API needs outbound network access. VidRock and VidLink run first. With a supported browser on the server, VidFast, Videasy, VixSrc, VidSpark and RiveStream can add sources while you watch. The optional VidCore check can also fill HD gaps. The **Audio & servers** menu reports progress and lists playable results. Availability depends on the title and the server’s network.
+The API needs outbound network access. VidRock and VidLink run first. With a supported browser on the server, iMovies, Cinejoy, Movy, Kaizoku, VidFast, Videasy, VixSrc, VidSpark and RiveStream can add sources while you watch. The optional VidCore check can also fill HD gaps. The **Audio & servers** menu reports progress and lists playable results. Availability depends on the title and the server’s network.
+
+Open **Anime** to browse Japanese-language animation. Switch between **Series** and **Movies** or choose **Load more**. The section uses the server’s `/api/anime` endpoint. Watch history, My List and party invites use the same title IDs as the rest of the catalogue.
 
 Hosting: `.github/workflows/pages.yml` publishes `dist/` to GitHub Pages; set the repo
 variable `API_BASE_URL` to the public API origin before the build. `render.yaml` deploys
@@ -60,6 +62,8 @@ For a local Windows video service, set **API base URL** to its address and keep 
 ### Talk during a party
 
 Use **Join call** in the room, on the homepage or in the player. Choose **Listen only** to hear others without sharing a device. Full mic is the lobby default when you opt in. Movies start in push-to-talk mode. Hold the mic or **V** to speak, then release to mute. Use the small arrow to change modes or leave the call. Tap the camera separately to show your video.
+
+By default, muting releases the microphone. If your audio changes each time you speak, open the mic arrow and enable **Steady audio**. After you speak, Vesper keeps the mic track ready and sends silence when muted. The microphone indicator and lower-quality call audio can stay active. Switch it off or leave the call to release a muted mic.
 
 Drag the camera button or a video bubble to move the controls. Slide them to either edge to tuck them away, then hover over or tap the arrow to reopen. The controls fade after ten seconds. Tucking them away keeps the call running. Guests in a call can browse and use **Back to video** to catch up.
 

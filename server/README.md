@@ -46,6 +46,7 @@ origin, language, captions }] }`. Nothing upstream knows which site a stream cam
 |---|---|
 | `GET /api/home` | hero + 4 rows (trending, movies, series, top rated) |
 | `GET /api/browse?type=&page=` | popular films / series |
+| `GET /api/anime?type=tv&page=1` | Japanese-language animation, sorted by popularity. Use `type=movie` for films. |
 | `GET /api/search?q=` | TMDB multi-search |
 | `GET /api/title?type=&id=` | details, seasons, original language |
 | `GET /api/season?id=&n=` | episode list |
@@ -102,7 +103,7 @@ The resolver compares the title’s original language with provider and manifest
 
 Disable the filler with `VIDCORE=0`. With no suitable browser, `/api/health` reports `gapFiller.available: false`.
 
-VidFast, Videasy, VixSrc, VidSpark and RiveStream run in a separate background queue. Use `SLOW_PROVIDERS=0` to disable these checks. Viewers of the same title, episode and original language share results. The queue runs one lookup at a time and only starts the next one while a viewer is listening. See the [incremental resolve contract](../API.md).
+iMovies, Cinejoy, Movy, Kaizoku, VidFast, Videasy, VixSrc, VidSpark and RiveStream run in a separate background queue. Use `SLOW_PROVIDERS=0` to disable these checks. Viewers of the same title, episode and original language share results. The queue runs one lookup at a time and only starts the next one while a viewer is listening. See the [incremental resolve contract](../API.md).
 
 Check `/api/health` for `playback.providerDiagnostics`. When a provider refuses a page request, Vesper closes that browser immediately and records a short code in `source_status.issues`. For example, `http_403` means that site refused the server request, while `browser_unavailable` means the service could not start its browser. The public response omits page content, exception text and upstream addresses from diagnostics.
 

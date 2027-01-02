@@ -30,12 +30,15 @@ const template = `
       <p>Only people in this room can join. Direct calls can share your IP address with them.</p>
       ${button('with-mic','Join with microphone','mic','Join with microphone')}
       ${button('listen','Listen only','audio','Listen only')}
-      <p class="call-route" hidden></p>
+      <p class="call-route"></p>
     </div>
     <div data-view="modes">
       <strong>Microphone</strong>
       ${button('hold','Push to talk','micOff','Push to talk')}
       ${button('open','Full mic','mic','Full mic')}
+      <button type="button" data-call="steady" aria-label="Steady audio" aria-describedby="steady-note" aria-pressed="false">
+        ${icon('audio')}<span>Steady audio<small id="steady-note">Keeps the mic ready after first use. Mute sends silence. Call audio may stay on.</small></span>
+      </button>
       ${button('pin','Pin above movie','pin','Pin above movie')}
       ${button('settings','Call settings','sliders','Camera appearance')}
       ${button('tuck','Hide at edge','tuck','Hide at edge')}
@@ -182,9 +185,8 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
     find('[data-call="join"] span').textContent = call.count ? 'Join call · ' + call.count : 'Join call'
     find('[data-call="with-mic"] span').textContent = call.mode === 'hold' ? 'Join with push to talk' : 'Join with full mic'
     const route = find('.call-route')
-    route.hidden = !call.releaseIdleMic
-    control('listen').hidden = call.releaseIdleMic && call.mode === 'hold'
-    if (call.releaseIdleMic) route.textContent = call.mode === 'hold'
+    control('listen').hidden = call.mode === 'hold'
+    route.textContent = call.mode === 'hold'
       ? 'The mic opens only while you hold it. Wait for green before speaking.'
       : 'Listen only keeps the mic off. Using the mic can change your device’s volume.'
     const message = call.error || (call.blocked ? 'Tap to hear the call.' :
@@ -201,6 +203,7 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
     label(mic,call.microphonePending ? 'Waiting for microphone' : action,hold ? 'holdMic' : call.talking ? 'mic' : 'micOff')
     mic.dataset.mode = call.mode
     mic.setAttribute('aria-pressed',String(call.talking))
+    control('steady').setAttribute('aria-pressed',String(call.steadyAudio))
     camera.setAttribute('aria-pressed',String(call.cameraOn))
     camera.disabled = call.cameraPending || !party.connected
     label(camera,call.cameraPending ? 'Waiting for camera' : call.cameraOn ? 'Turn camera off' : 'Turn camera on',call.cameraOn ? 'camera' : 'cameraOff')
@@ -277,6 +280,7 @@ export function callControls(party: Party, room: HTMLDialogElement, player: HTML
     else if (action === 'leave') call.leave()
     else if (action === 'camera') call.toggleCamera()
     else if (action === 'mic') call.toggleMic()
+    else if (action === 'steady') { call.toggleSteadyAudio(); return }
     else if (action === 'hold' || action === 'open') { release(); call.choose(action) }
     else if (action === 'hear') call.listen()
     else if (action === 'retry') call.retry()

@@ -194,6 +194,11 @@ nav [aria-current] { font-weight: 750; color: white }
 .next { right: 0 }
 .collection { padding: calc(var(--top) + clamp(28px,2.6vw,65px)) var(--gutter) 7vw }
 .collection h1 { font-size: clamp(26px, 2.4vw, 52px); letter-spacing: -.035em; margin-bottom: .85em; overflow-wrap: anywhere }
+.anime-heading { display:flex; align-items:center; gap:clamp(14px,2vw,36px); margin-bottom:clamp(18px,2vw,36px) }
+.anime-heading h1 { margin:0 }
+.anime-heading [role="group"] { display:flex; gap:2px; padding:3px; border-radius:24px; background:#242426 }
+.anime-heading button { padding:0 15px; min-height:38px; border-radius:22px; color:#ccc; font-size:14px; font-weight:650 }
+.anime-heading [aria-pressed="true"] { color:#101010; background:#fff }
 .tiles { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 1.5vw .8vw }
 .empty { min-height: 42svh; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 12px; text-align: center }
 .empty h2 { font-weight: 600; font-size: 22px }

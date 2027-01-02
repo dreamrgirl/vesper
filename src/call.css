@@ -145,8 +145,10 @@
 .call-panel [data-view] { display:grid; gap:4px }
 .call-panel strong { display:block; font-size:16px; font-weight:750; line-height:32px; padding-left:6px; letter-spacing:-.02em }
 .call-panel small { margin:-4px 6px 6px }
-.call-panel [data-call="pin"] { text-align:left }
-.call-panel [data-call="pin"] small { display:block; margin:2px 0 0; font-size:11px; font-weight:500 }
+.call-panel :is([data-call="pin"],[data-call="steady"]) { text-align:left }
+.call-panel :is([data-call="pin"],[data-call="steady"]) small { display:block; margin:2px 0 0; font-size:11px; font-weight:500 }
+.call-panel [data-call="steady"] { padding-block:9px; color:white }
+.call-panel [data-call="steady"] small { color:#c6c6cb; font-size:12px; line-height:1.3 }
 .call-dock .call-panel p, #party .call-panel p { font-size:13px; line-height:1.42; color:#c6c6cb; margin:0 5px 9px }
 .call-panel button { padding:0 10px; font-size:14px; border-radius:9px; gap:10px }
 .call-panel [data-view] > button { justify-content:flex-start }

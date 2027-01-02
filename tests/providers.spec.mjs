@@ -1,5 +1,5 @@
 import { test, expect } from './browser.mjs'
-import { checkDenied, checkProviders, low, extra, status } from './provider-check.mjs'
+import { checkDenied, checkProviders, legacy, names, low, extra, status } from './provider-check.mjs'
 import { sources, pause, tracks } from './service.mjs'
 import { button, current, play, ready, video } from './party-helpers.mjs'
 
@@ -11,9 +11,35 @@ async function open(page,server){
   await play(page)
 }
 
-test('all five providers update an open phone menu and only a better original can take over',async({page,server})=>{
+test('all nine providers update an open phone menu and only a better original can take over',async({page,server})=>{
   await page.setViewportSize({width:390,height:844})
   await checkProviders(page,server,server.base+'/vesper/')
+})
+
+test('an older server that reports five providers still updates the menu',async({page,server})=>{
+  await page.setViewportSize({width:390,height:844})
+  await checkProviders(page,server,server.base+'/vesper/',legacy)
+})
+
+test('new providers report their own refusals and stay inside Vesper',async({page,server})=>{
+  await page.setViewportSize({width:390,height:844})
+  server.config.resolve=()=>({
+    streams:[low,extra('iMovies',{kind:'iframe',play_url:'/watch/1'})],
+    source_status:{...status(9,['iMovies','Cinejoy','Movy','Kaizoku'],names),issues:{
+      iMovies:'http_429',Cinejoy:'browser_unavailable',Movy:'busy',Kaizoku:'navigation_failed',
+    }},
+  })
+  await open(page,server)
+  await ready(page)
+  await page.keyboard.press('a')
+  const providers=menu(page).locator('.providers')
+  await expect(providers.filter({hasText:'Request limit reached'})).toContainText('iMovies')
+  await expect(providers.filter({hasText:'Server browser unavailable'})).toContainText('Cinejoy')
+  await expect(providers.filter({hasText:'Server busy'})).toContainText('Movy')
+  await expect(providers.filter({hasText:'Provider unavailable'})).toContainText('Kaizoku')
+  await expect(menu(page).locator('[data-do^=source-]')).toHaveCount(1)
+  await expect(page.locator('#player a,iframe,object,embed')).toHaveCount(0)
+  expect(paths(server)).not.toContain('/watch/1')
 })
 
 test('a late original can rescue an empty initial result',async({page,server})=>{

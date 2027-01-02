@@ -265,3 +265,52 @@ for (const [width,height] of [[1440,900],[390,844],[320,568],[844,390],[768,1024
     }
   })
 }
+
+test('Anime switches series and movies, loads more, and plays with its TMDB id and Japanese original', async ({page,server})=>{
+  await enter(page)
+  await page.locator('nav [data-page=anime]').click()
+  await expect(page.locator('nav [aria-current]')).toHaveText('Anime')
+  await expect(page.locator('.anime-heading h1')).toHaveText('Anime')
+  await expect(page.locator('.tile')).toHaveCount(3)
+  await expect(page.locator('.tile').first()).toContainText('Anime series 1')
+  expect(server.calls.filter(c=>c.path==='/api/anime').at(-1).query).toMatchObject({type:'tv',page:'1'})
+  await page.locator('[data-anime=movie]').click()
+  await expect(page.locator('[data-anime=movie]')).toHaveAttribute('aria-pressed','true')
+  await expect(page.locator('.tile').first()).toContainText('Anime film 1')
+  await expect(page.locator('.tile')).toHaveCount(3)
+  await page.locator('[data-action=more]').click()
+  await expect(page.locator('.tile')).toHaveCount(4)
+  await expect(page.locator('[data-action=more]')).toHaveCount(0)
+  expect(server.calls.filter(c=>c.path==='/api/anime').at(-1).query).toMatchObject({type:'movie',page:'2'})
+  await page.locator('[data-anime=tv]').click()
+  await expect(page.locator('.tile')).toHaveCount(3)
+  await expect(page.locator('.tile').first()).toContainText('Anime series 1')
+  await page.locator('.tile .tile-play').first().click()
+  await expect(video(page)).toHaveAttribute('aria-label','Anime series 1')
+  await expect.poll(()=>server.calls.some(c=>c.path==='/api/resolve')).toBe(true)
+  expect(server.calls.find(c=>c.path==='/api/resolve').query).toMatchObject({type:'tv',tmdb:'500',orig:'ja'})
+})
+
+for (const [width,height] of [[320,568],[390,844],[661,600],[768,1024],[900,800],[1024,768],[1081,800],[1280,800]]) {
+  test('header navigation with Anime fits at '+width+'×'+height, async ({page})=>{
+    await page.setViewportSize({width,height})
+    await enter(page)
+    await page.locator('nav [data-page=anime]').click()
+    await expect(page.locator('.anime-heading')).toBeVisible()
+    const fit = await page.evaluate(()=>{
+      const r = s=>[...document.querySelectorAll(s)].map(e=>e.getBoundingClientRect())
+      const buttons = r('nav button'), header = r('#header')[0], actions = r('.actions button,.actions input')
+      const overlap = (a,b)=>a.left<b.right-.5 && b.left<a.right-.5 && a.top<b.bottom-.5 && b.top<a.bottom-.5
+      return {
+        pageFits:document.documentElement.scrollWidth<=innerWidth,
+        count:buttons.length, hidden:buttons.filter(b=>b.width<1).length,
+        inside:buttons.every(b=>b.left>=-.5 && b.right<=innerWidth+.5 && b.bottom<=header.bottom+1),
+        actionsInside:actions.every(b=>b.right<=innerWidth+.5),
+        noNavOverlap:buttons.every((a,i)=>buttons.every((b,j)=>i===j||!overlap(a,b))),
+        noActionOverlap:buttons.every(a=>actions.every(b=>b.width===0||!overlap(a,b))),
+        switchInside:r('.anime-heading, .anime-heading [role=group]').every(b=>b.right<=innerWidth+.5),
+      }
+    })
+    expect(fit).toEqual({pageFits:true,count:5,hidden:0,inside:true,actionsInside:true,noNavOverlap:true,noActionOverlap:true,switchInside:true})
+  })
+}

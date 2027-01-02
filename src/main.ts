@@ -38,7 +38,8 @@ const stream = streamDialog(title => start(title,undefined,true))
 const dropzone = required('.dropzone')
 const toast = required('#toast')
 const local: LocalTitle[] = []
-const names = { home: 'Home', series: 'Series', movies: 'Movies', list: 'My List' }
+const names = { home: 'Home', series: 'Series', movies: 'Movies', anime: 'Anime', list: 'My List' }
+let animeType: 'tv' | 'movie' = 'tv'
 type Page = keyof typeof names
 let page: Page = 'home'
 let active: Title | undefined
@@ -151,14 +152,14 @@ function loadPage(more = false, debounce = false) {
     render()
     return
   }
-  const type = page === 'movies' ? 'movie' : 'tv'
+  const type = page === 'anime' ? animeType : page === 'movies' ? 'movie' : 'tv'
   listState = 'loading'
   render(more)
   async function fetchPage() {
     try {
       const response = term
         ? { items:await api.search(term,signal), page:1, pages:1 }
-        : await api.browse(type,pageNumber+1,signal)
+        : await api.browse(type,pageNumber+1,signal,page === 'anime' ? 'anime' : 'browse')
       if (signal.aborted) return
       const merged = new Map(results.map(t => [titleKey(t),t]))
       for (const item of response.items) merged.set(titleKey(item),canonical(item))
@@ -185,7 +186,9 @@ function status(state: typeof listState) {
       (warming ? 'Still connecting… The server may take a minute to wake up.' : 'Loading titles…') + '</div>'
   }
   if (state === 'error') return `<div class="catalogue-status" role="alert">
-    <h2>Can’t load titles</h2><p>Couldn’t reach the catalogue at ${esc(api.apiBase)}.</p>
+    <h2>Can’t load titles</h2><p>${page === 'anime' && !query.value.trim()
+      ? 'The anime catalogue is unavailable on this server.'
+      : 'Couldn’t reach the catalogue at ' + esc(api.apiBase) + '.'}</p>
     <div class="cta"><button class="action primary" data-action="retry">Retry</button>
     ${api.apiBase !== api.apiDefault ? '<button class="action secondary" data-action="default-api">Use default server</button>' : ''}
     <button class="action secondary" data-action="settings">Connection settings</button></div></div>`
@@ -232,9 +235,10 @@ function render(keep = false) {
     })
   } else {
     const myList = page === 'list' && !term
+    const anime = page === 'anime' && !term
     const own = local.filter(t => term
       ? [t.title,...t.episodes?.map(ep => ep.title) ?? []].join(' ').toLowerCase().includes(term)
-      : t.type === (page === 'movies' ? 'movie' : 'tv'))
+      : !anime && t.type === (page === 'movies' ? 'movie' : 'tv'))
     const filtered = myList ? titles.filter(inList) : [...own,...results]
     const heading = term ? 'Search results for “' + esc(query.value.trim()) + '”' : names[page]
     const empty = myList
@@ -244,7 +248,14 @@ function render(keep = false) {
       : listState === 'ready' ? '<div class="empty">' + empty + '</div>' : ''
     const more = !myList && listState === 'ready' && pageNumber < pages
       ? '<button class="action secondary more" data-action="more">Load more</button>' : ''
-    browse.innerHTML = `<section class="collection"><h1>${heading}</h1>${grid}${status(listState)}${more}</section>`
+    const title = anime ? `<div class="anime-heading">
+      <h1>Anime</h1>
+      <div role="group" aria-label="Anime format">
+        <button data-anime="tv" aria-pressed="${animeType === 'tv'}">Series</button>
+        <button data-anime="movie" aria-pressed="${animeType === 'movie'}">Movies</button>
+      </div>
+    </div>` : '<h1>' + heading + '</h1>'
+    browse.innerHTML = `<section class="collection">${title}${grid}${status(listState)}${more}</section>`
   }
   if (!keep) window.scrollTo(0,0)
 }
@@ -388,6 +399,13 @@ function click(e: MouseEvent) {
   const button = (e.target as Element).closest<HTMLButtonElement>('button')
   if (!button) return
   if (button.dataset.page) return navigate(button.dataset.page as Page)
+  const format = button.dataset.anime
+  if (format === 'tv' || format === 'movie') {
+    if (animeType === format) return
+    animeType = format
+    loadPage()
+    return
+  }
   const { action, season, number } = button.dataset
   if (action === 'close') return closeOverlay()
   if (action === 'settings') return settings()

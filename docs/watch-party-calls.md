@@ -15,7 +15,9 @@ Join a watch party, then choose **Join call**. You can listen without granting a
 
 The floating controls fade after ten idle seconds. Hiding the group keeps a call going. The edge tab shows a green dot while your mic or camera is on. To stop video, turn off the camera.
 
-Phones and tablets release microphone capture on mute and between push-to-talk presses. Wait for the mic to turn green before speaking. Vesper requests media playback when the mic is off on browsers that support audio sessions. The device or Bluetooth headset can still change volume or sound quality during capture. Pick **Listen only** in the lobby to avoid opening the mic. Desktop browsers can keep the mic ready between presses. **Leave call** releases it.
+Vesper releases microphone capture on mute and between push-to-talk presses by default. Wait for the mic to turn green before speaking. Vesper requests media playback when the mic is off on browsers that support audio sessions. Pick **Listen only** in the lobby to avoid opening the mic.
+
+The mic arrow offers **Steady audio** for the current call. Turning it on does not open a microphone. After you use the mic, Vesper keeps the same track and audio session through mute and push-to-talk changes. A muted track sends silence. The device may keep the microphone indicator on or use lower-quality call audio. Turning the setting off releases an idle mic immediately. Leaving the call releases all capture devices and resets the option.
 
 The same call stays connected while switching between the catalogue, details, episodes and the player. A guest can browse during a call and choose **Back to video** to catch up. Returning from push-to-talk leaves full mic muted. Reopening a page restores only the watch party. Join the call again when ready.
 

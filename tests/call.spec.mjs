@@ -126,7 +126,7 @@ test('live voice, camera, push-to-talk and active video survive home and player 
     }
     await snapshot(tablet,'movie')
     await host.keyboard.down('v')
-    expect(await micOn(host)).toBe(true)
+    await expect.poll(()=>micOn(host)).toBe(true)
     const before=await energy(tablet)
     await expect.poll(()=>energy(tablet)).toBeGreaterThan(before+.001)
     await host.keyboard.up('v')
@@ -291,6 +291,67 @@ test('phone call releases mic between presses, keeps receiving audio and offers 
     expect(await route()).toBe('auto')
     expect(await film(phone).evaluate(v=>v.paused)).toBe(false)
   } finally { await close() }
+})
+
+test('steady audio is opt-in, sends silence on mute and keeps a single capture across presses',async({browser})=>{
+  test.setTimeout(55000)
+  const {host,code,add,close}=await group(browser)
+  try {
+    const phone=await add({isMobile:true,hasTouch:true,viewport:{width:390,height:844}},code)
+    await phone.evaluate(()=>{
+      window.routes=['auto']
+      Object.defineProperty(navigator,'audioSession',{value:{
+        get type(){return window.routes.at(-1)},
+        set type(v){window.routes.push(v)},
+      }})
+    })
+    await joinCall(host,false)
+    await joinCall(phone,false)
+    await back(host)
+    await back(phone)
+    await play(host)
+    await expect.poll(()=>film(phone).evaluate(v=>v.currentTime)).toBeGreaterThan(.2)
+    const captures=()=>phone.evaluate(()=>window.captures.map(t=>[t.readyState,t.enabled]))
+    const routes=()=>phone.evaluate(()=>window.routes)
+    const steady=ctl(phone,'steady')
+    await ctl(phone,'modes').tap()
+    await expect(steady).toHaveAttribute('aria-pressed','false')
+    await steady.tap()
+    await expect(steady).toHaveAttribute('aria-pressed','true')
+    await ctl(phone,'close').tap()
+    expect(await captures()).toEqual([])
+    const volume=await film(phone).evaluate(v=>v.volume)
+    for(let i=0;i<2;i++){
+      const before=await energy(host)
+      await phone.keyboard.down('v')
+      await expect.poll(()=>energy(host)).toBeGreaterThan(before+.001)
+      await phone.keyboard.up('v')
+      expect(await captures()).toEqual([['live',false]])
+      expect(await routes()).toEqual(['auto','playback','play-and-record'])
+    }
+    await pause(400)
+    const muted=await energy(host)
+    await pause(400)
+    expect((await energy(host))-muted).toBeLessThan(.0001)
+    await ctl(phone,'modes').tap()
+    await ctl(phone,'open').tap()
+    await expect.poll(()=>micOn(phone)).toBe(true)
+    await ctl(phone,'mic').tap()
+    expect(await captures()).toEqual([['live',false]])
+    expect(await routes()).toEqual(['auto','playback','play-and-record'])
+    expect(await film(phone).evaluate(v=>v.volume)).toBe(volume)
+    await ctl(phone,'modes').tap()
+    await steady.tap()
+    expect(await routes()).toEqual(['auto','playback','play-and-record','playback'])
+    expect(await captures()).toEqual([['ended',false]])
+    await steady.tap()
+    await ctl(phone,'leave').tap()
+    expect((await routes()).at(-1)).toBe('auto')
+    await ctl(phone,'join').tap()
+    await ctl(phone,'with-mic').tap()
+    await ctl(phone,'modes').tap()
+    await expect(steady).toHaveAttribute('aria-pressed','false')
+  } finally {await close()}
 })
 
 test('pin above movie uses only letterbox space and follows the local screen and episode',async({browser})=>{

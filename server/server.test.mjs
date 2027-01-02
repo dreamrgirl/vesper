@@ -70,6 +70,8 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
     },
   });
   const { slowProviders } = await import('./providers/slow.mjs');
+  assert.deepEqual(slowProviders.map(p=>p.id),
+    ['imovies','cinejoy','movy','kaizoku','vidfast','videasy','vixsrc','vidspark','rivestream']);
   const gates = slowProviders.map(()=>Promise.withResolvers());
   const hits = slowProviders.map(()=>0);
   t.after(()=>gates.forEach(g=>g.resolve()));
@@ -79,13 +81,17 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
         if (i === 0) return {streams:[],issue:'http_403'};
         if (i === 1) return {streams:[],issue:'https://private.invalid/path?token=secret'};
         if (i === 2) return {streams:[],issue:'timeout'};
+        if (i === 6) return {streams:[],issue:'http_429'};
         return {streams:[]};
       }
       if (ctx.tmdbId !== '101') return {streams:[]};
       hits[i]++;
       await gates[i].promise;
       if (i === 1) throw Error('Temporary provider failure');
-      if (i === 3) return {streams:[]};
+      if (i === 3 || i >= 7) return {streams:[]};
+      if (i === 5) return {streams:[],issue:'browser_unavailable'};
+      if (i === 6) return {streams:[{key:p.id+':main',provider:p.id,providerName:p.name,server:'main',
+        kind:'file',language_code:null,url:video+'/alt.mp4',height:480}]};
       return {streams:[{key:p.id+':main',provider:p.id,providerName:p.name,server:'main',
         kind:i===0?'hls':i===2?'dash':'file',language_code:i===4?'ko':null,
         url:video+(i===0?'/audio.m3u8':i===2?'/audio.mpd':'/alt.mp4'),height:i===4?1080:null}]};
@@ -174,7 +180,7 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
   assert.equal(health.playback.providerUpdates,true);
   assert.equal(health.playback.providerDiagnostics,true);
   const all = (await get('/api/providers')).providers.filter(p=>p.background).map(p=>p.name);
-  assert.deepEqual(all,['VidFast','Videasy','VixSrc','VidSpark','RiveStream']);
+  assert.deepEqual(all,['iMovies','Cinejoy','Movy','Kaizoku','VidFast','Videasy','VixSrc','VidSpark','RiveStream']);
   providers.splice(0,providers.length,{id:'empty',resolve:async()=>({streams:[]})});
   const watch = '/api/resolve?tmdb=101&type=movie&orig=ko&complete=1';
   // Empty fast results still start the shared background checks.
@@ -194,26 +200,64 @@ test('one port serves rooms, early resolution and shared streaming to eight HTTP
     assert.equal(changed.source_status.checked,index+1);
     if (index===2) {
       const orig = changed.streams.find(s=>s.original);
-      assert.equal(orig.providerName,'VixSrc');
+      assert.equal(orig.providerName,'Movy');
       assert.equal(orig.language_code,'ko');
       assert.ok(orig.play_url.startsWith('/dash/'));
     }
     if (index===4) assert.equal(changed.streams[0].height,1080);
   }
   const done = await get(watch);
-  assert.equal(done.streams[0].providerName,'RiveStream');
-  assert.deepEqual(done.source_status,{checked:5,pending:[],unavailable:['Videasy','VidSpark'],issues:{Videasy:'player_error'}});
+  assert.equal(done.streams[0].providerName,'VidFast');
+  assert.deepEqual(done.source_status,{checked:9,pending:[],
+    unavailable:['Cinejoy','Kaizoku','Videasy','VidSpark','RiveStream'],
+    issues:{Cinejoy:'player_error',Videasy:'browser_unavailable'}});
+  assert.deepEqual(hits,Array(9).fill(1));
   const denied = watch.replace('tmdb=101','tmdb=102');
   await get(denied);
-  for (let i=0;i<5;i++) {
+  for (let i=0;i<9;i++) {
     const progress = await get(denied+'&after='+i);
-    assert.equal(progress.source_status.issues.VidFast,'http_403');
+    assert.equal(progress.source_status.issues.iMovies,'http_403');
     assert.ok(!JSON.stringify(progress).includes('secret'));
   }
-  assert.deepEqual((await get(denied)).source_status.issues,{VidFast:'http_403',VixSrc:'timeout'});
-  assert.deepEqual(hits,[1,1,1,1,1]);
-  assert.deepEqual((await get(watch+'&after=5')).streams,[]);
+  assert.deepEqual((await get(denied)).source_status.issues,{iMovies:'http_403',Movy:'timeout',VixSrc:'http_429'});
+  assert.deepEqual(hits,Array(9).fill(1));
+  assert.deepEqual((await get(watch+'&after=9')).streams,[]);
   assert.equal((await fetch(api+watch+'&after=-1')).status,400);
+  // Anime browsing asks TMDB for Japanese animation only; the stub never leaves the machine.
+  const realFetch = globalThis.fetch, asked = [];
+  globalThis.fetch = async (input,init) => {
+    const u = new URL(input instanceof Request ? input.url : input);
+    if (u.hostname !== 'api.themoviedb.org') return realFetch(input,init);
+    asked.push(u);
+    const tv = u.pathname.endsWith('/tv');
+    return Response.json({total_pages:900,results:[tv
+      ? {id:7,name:'Mock Anime',first_air_date:'2020-04-01',original_language:'ja',vote_average:8.04}
+      : {id:8,title:'Mock Anime Film',release_date:'2021-07-02',original_language:'ja',vote_average:7.5}]});
+  };
+  try {
+    const tvPage = await get('/api/anime?type=tv&page=2');
+    assert.deepEqual([tvPage.page,tvPage.pages],[2,500]);
+    assert.deepEqual(tvPage.items.map(i=>[i.id,i.type,i.title,i.year,i.original_language]),[[7,'tv','Mock Anime','2020','ja']]);
+    const film = await get('/api/anime?type=movie');
+    assert.deepEqual(film.items.map(i=>[i.id,i.type,i.title]),[[8,'movie','Mock Anime Film']]);
+    assert.equal((await get('/api/anime?type=bogus')).items[0].type,'movie');
+    assert.deepEqual(asked.map(u=>u.pathname),['/3/discover/tv','/3/discover/movie']);
+    for (const u of asked) {
+      const q = Object.fromEntries(u.searchParams);
+      assert.equal(q.with_genres,'16');
+      assert.equal(q.with_original_language,'ja');
+      assert.equal(q.include_adult,'false');
+      assert.equal(q.sort_by,'popularity.desc');
+    }
+    assert.equal(asked[0].searchParams.get('page'),'2');
+    assert.equal(asked[1].searchParams.get('page'),'1');
+    for (const page of ['0','501','x']) assert.equal((await fetch(api+'/api/anime?page='+page)).status,400);
+    await get('/api/browse?type=tv');
+    const plain = asked.at(-1).searchParams;
+    assert.equal(plain.has('with_genres'),false);
+    assert.equal(plain.get('vote_count.gte'),'50');
+    assert.equal(asked.length,3);
+  } finally { globalThis.fetch = realFetch; }
   ws.send(JSON.stringify({op:'leave'}));
   await once(ws,'close');
 });

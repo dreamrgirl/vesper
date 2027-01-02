@@ -18,7 +18,7 @@ export class PartyCall {
   private address = ''
   private ice: RTCIceServer[] = []
   private mic?: MediaStreamTrack
-  readonly releaseIdleMic = navigator.maxTouchPoints > 0 && (matchMedia('(pointer: coarse)').matches || !!audioSession())
+  steadyAudio = false
   private previousSession?: string
   private lens?: MediaStreamTrack
   private choice: Record<'home'|'movie',TalkMode> = modes()
@@ -54,7 +54,6 @@ export class PartyCall {
   private get wantsMic() { return this.mode === 'hold' ? this.held : this.open }
 
   private routeAudio(recording: boolean) {
-    if (!this.releaseIdleMic) return
     const session = audioSession()
     if (!session) return
     try {
@@ -94,6 +93,14 @@ export class PartyCall {
     this.choice[this.movie ? 'movie' : 'home'] = mode
     this.open = mode === 'open'
     if (this.open && !this.mic) void this.capture('audio')
+    this.publish()
+  }
+
+  toggleSteadyAudio() {
+    if (!this.active) return
+    // Opting in never starts capture. Keep only a mic the viewer already
+    // opened in this call, and release it immediately on opt-out if muted.
+    this.steadyAudio = !this.steadyAudio
     this.publish()
   }
 
@@ -147,7 +154,7 @@ export class PartyCall {
       })
       const track = stream.getTracks().find(t => t.kind === kind)
       if (generation !== this.generation || !this.active || !track ||
-          (audio && this.releaseIdleMic && !this.wantsMic)) {
+          (audio && !this.wantsMic)) {
         stream.getTracks().forEach(t => t.stop())
         return
       }
@@ -193,9 +200,9 @@ export class PartyCall {
 
   private publish() {
     const enabled = !!this.address && this.active && !document.hidden && !this.paused
-    // A disabled capture track can still keep phones in call mode. Stop it
-    // on mute/release without disconnecting remote audio or the camera.
-    if (this.releaseIdleMic && this.mic && !this.wantsMic) this.detach(this.mic)
+    // In steady mode mute sends silence on the same track, without changing
+    // the audio session or renegotiating the WebRTC connection.
+    if (!this.steadyAudio && this.mic && !this.wantsMic) this.detach(this.mic)
     if (this.mic) this.mic.enabled = enabled && this.wantsMic
     this.routeAudio(!!this.mic || (this.microphonePending && this.wantsMic))
     if (this.lens) this.lens.enabled = enabled
@@ -214,7 +221,7 @@ export class PartyCall {
     this.choice = modes()
     this.open = withMic && this.mode === 'open'
     this.enrol()
-    if (withMic && (this.open || !this.releaseIdleMic)) void this.capture('audio')
+    if (this.open) void this.capture('audio')
     else this.routeAudio(false)
     this.changed()
   }
@@ -302,7 +309,7 @@ export class PartyCall {
     this.generation++
     this.party.call(false)
     this.resetLinks()
-    this.held = this.open = this.active = this.paused = false
+    this.held = this.open = this.active = this.paused = this.steadyAudio = false
     this.microphonePending = this.cameraPending = false
     this.error = ''
     if (this.mic) this.detach(this.mic)
