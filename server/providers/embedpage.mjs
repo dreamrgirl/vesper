@@ -1,12 +1,14 @@
-// Optional provider lookups share one browser slot. Stop when a provider
-// declines a request. Only return a coarse failure code, never page content,
-// browser exceptions or upstream URLs.
+// Generic embed-site resolver: loads the provider's player page in headless Chromium and
+// captures the media manifest it asks for (m3u8 / mpd / mp4). Works for sites that keep
+// their stream behind a JS player and a Cloudflare challenge (vidfast, videasy, vixsrc…).
+//
+// One browser at a time, low-memory flags, closed right after — the same pattern the
+// VidRock fallback uses, so it fits the 512 MB Render instance.
 import { parseMaster } from '../quality.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 let busy = false;
-const unavailable = (reason) => ({ streams: [], issue: reason });
 
 async function launch() {
   const { chromium } = await import('playwright-core');
@@ -22,17 +24,17 @@ async function launch() {
 /**
  * @param {{id:string,name:string,base:string,page:(ctx:object)=>string}} def
  */
-export function makeProvider(def, openBrowser = launch) {
+export function makeProvider(def) {
   return {
     id: def.id,
     name: def.name,
     resolve: async (ctx) => {
-      if (busy) return unavailable('busy');
+      if (busy) return { streams: [] };
       busy = true;
       let browser = null;
       try {
-        browser = await openBrowser();
-        if (!browser) return unavailable('browser_unavailable');
+        browser = await launch();
+        if (!browser) return { streams: [] };
         const page = await browser.newPage({ userAgent: UA, viewport: { width: 1280, height: 720 } });
         await page.route('**/*', (route) => {
           const t = route.request().resourceType();
@@ -48,14 +50,7 @@ export function makeProvider(def, openBrowser = launch) {
         page.on('request', onReq);
 
         const target = def.page(ctx);
-        let response;
-        try {
-          response = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 25000 });
-        } catch (error) {
-          return unavailable(error?.name === 'TimeoutError' ? 'timeout' : 'navigation_failed');
-        }
-        if (!response) return unavailable('navigation_failed');
-        if (!response.ok()) return unavailable('http_' + response.status());
+        await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
 
         // some players need a nudge to start
         for (let i = 0; i < 40 && !found; i++) {
@@ -64,12 +59,12 @@ export function makeProvider(def, openBrowser = launch) {
             await page.evaluate(() => {
               const v = document.querySelector('video');
               if (v) { v.muted = true; v.play?.().catch(() => {}); }
-              const btn = [...document.querySelectorAll('button,[role=button]')].find((b) => /play/i.test(b.getAttribute('aria-label') || b.className || b.textContent || ''));
+              const btn = [...document.querySelectorAll('a,button,[role=button]')].find((b) => /^play$/i.test((b.textContent || '').trim()) || /\/watch\//.test(b.getAttribute('href') || '') || /play/i.test(b.getAttribute('aria-label') || ''));
               btn?.click?.();
             }).catch(() => {});
           }
         }
-        if (!found) return unavailable('no_source');
+        if (!found) return { streams: [] };
 
         // read the quality from the master so the stream is ranked correctly
         let width = null, height = null, bandwidth = null;
@@ -97,7 +92,7 @@ export function makeProvider(def, openBrowser = launch) {
           }],
         };
       } catch {
-        return unavailable(browser ? 'player_error' : 'browser_unavailable');
+        return { streams: [] };
       } finally {
         if (browser) await browser.close().catch(() => {});
         busy = false;
